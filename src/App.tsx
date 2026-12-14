@@ -32,6 +32,8 @@ import {
 
 const AppContent: React.FC = () => {
   const [activeModule, setActiveModule] = useState<ActiveModule>('dashboard');
+  const [openInwardSignal, setOpenInwardSignal] = useState(0);
+  const [patientsListSignal, setPatientsListSignal] = useState(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { isAuthenticated, hasAccess, currentRole, switchRole } = useAuth();
 
@@ -40,14 +42,27 @@ const AppContent: React.FC = () => {
     return <LoginPage />;
   }
 
+  const handleSelectModule = (module: ActiveModule) => {
+    if (module === 'patients') {
+      setOpenInwardSignal(0);
+      setPatientsListSignal((s) => s + 1);
+    }
+    setActiveModule(module);
+  };
+
+  const handleOpenNewPatientInward = () => {
+    setOpenInwardSignal(Date.now());
+    setActiveModule('patients');
+  };
+
   const isAllowed = hasAccess(activeModule);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
       {/* Top Navigation */}
       <Navbar
-        onNavigateEmergency={() => setActiveModule('operations')}
-        onNavigateMasters={() => setActiveModule('masters')}
+        onNavigateEmergency={() => handleSelectModule('operations')}
+        onNavigateMasters={() => handleSelectModule('masters')}
         onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         isMobileMenuOpen={isMobileMenuOpen}
       />
@@ -57,7 +72,7 @@ const AppContent: React.FC = () => {
         {/* Navigation Sidebar (Desktop Persistent + Mobile Slide-out Drawer) */}
         <Sidebar
           activeModule={activeModule}
-          onSelectModule={setActiveModule}
+          onSelectModule={handleSelectModule}
           isOpenMobile={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
         />
@@ -66,8 +81,18 @@ const AppContent: React.FC = () => {
         <main className="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-8 max-w-[1600px] w-full mx-auto pb-24 lg:pb-8">
           {isAllowed ? (
             <>
-              {activeModule === 'dashboard' && <DashboardView onNavigate={setActiveModule} />}
-              {activeModule === 'patients' && <PatientsView />}
+              {activeModule === 'dashboard' && (
+                <DashboardView
+                  onNavigate={handleSelectModule}
+                  onNewPatientInward={handleOpenNewPatientInward}
+                />
+              )}
+              {activeModule === 'patients' && (
+                <PatientsView
+                  openInwardSignal={openInwardSignal}
+                  patientsListSignal={patientsListSignal}
+                />
+              )}
               {activeModule === 'opd_tokens' && <OpdTokensView />}
               {activeModule === 'wards' && <WardsView />}
               {activeModule === 'hrm' && <HrmView />}
@@ -109,7 +134,7 @@ const AppContent: React.FC = () => {
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] px-2 py-1.5 flex items-center justify-around"
       >
         <button
-          onClick={() => setActiveModule('dashboard')}
+          onClick={() => handleSelectModule('dashboard')}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all ${
             activeModule === 'dashboard' ? 'text-sky-600 font-bold' : 'text-slate-500 hover:text-slate-800 font-medium'
           }`}
@@ -121,7 +146,7 @@ const AppContent: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveModule('patients')}
+          onClick={() => handleSelectModule('patients')}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all ${
             activeModule === 'patients' ? 'text-sky-600 font-bold' : 'text-slate-500 hover:text-slate-800 font-medium'
           }`}
@@ -133,7 +158,7 @@ const AppContent: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveModule('opd_tokens')}
+          onClick={() => handleSelectModule('opd_tokens')}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all ${
             activeModule === 'opd_tokens' ? 'text-sky-600 font-bold' : 'text-slate-500 hover:text-slate-800 font-medium'
           }`}
@@ -145,7 +170,7 @@ const AppContent: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveModule('doctor')}
+          onClick={() => handleSelectModule('doctor')}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all ${
             activeModule === 'doctor' ? 'text-sky-600 font-bold' : 'text-slate-500 hover:text-slate-800 font-medium'
           }`}

@@ -132,6 +132,7 @@ interface HospitalContextType {
   // Patients
   patients: Patient[];
   addPatient: (patient: Omit<Patient, 'id' | 'registeredDate'>) => Patient;
+  updatePatient: (id: string, updatedData: Partial<Patient>) => void;
 
   // Wards & Beds Master
   wards: Ward[];
@@ -738,6 +739,13 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
     setPatients((prev) => [newPat, ...prev]);
     return newPat;
+  };
+
+  // Patients: Update Patient
+  const updatePatient = (id: string, updatedData: Partial<Patient>) => {
+    setPatients((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...updatedData } : p))
+    );
   };
 
   // Wards & Beds: Update status
@@ -1966,6 +1974,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         markPayrollPaid,
         patients,
         addPatient,
+        updatePatient,
         wards,
         addWard,
         updateWard,

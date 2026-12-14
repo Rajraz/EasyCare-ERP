@@ -37,9 +37,10 @@ import { ActiveModule } from '../layout/Sidebar';
 
 interface DashboardViewProps {
   onNavigate: (module: ActiveModule) => void;
+  onNewPatientInward?: () => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewPatientInward }) => {
   const {
     patients,
     beds,
@@ -110,10 +111,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <MuiTooltip title="Register a new patient or inward OPD token" arrow>
+            <MuiTooltip title="Open New Patient Inward modal to register a patient" arrow>
               <MuiButton
                 variant="contained"
-                onClick={() => onNavigate('patients')}
+                onClick={() => (onNewPatientInward ? onNewPatientInward() : onNavigate('patients'))}
                 sx={{
                   bgcolor: '#0284c7',
                   '&:hover': { bgcolor: '#0369a1' },
@@ -127,7 +128,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                 }}
                 startIcon={<PlusCircle className="w-4 h-4" />}
               >
-                New Patient
+                New Patient Inward
               </MuiButton>
             </MuiTooltip>
 

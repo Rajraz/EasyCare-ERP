@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -13,6 +13,7 @@ import {
   Eye,
   CheckCircle,
   Ticket,
+  Pencil,
 } from 'lucide-react';
 import {
   Button as MuiButton,
@@ -24,16 +25,29 @@ import { useNotification } from '../../context/NotificationContext';
 import { Patient } from '../../types/hospital';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
-import { DatePicker } from '../common/DatePicker';
+import { NewPatientInwardModal, RegisterPatientFormData } from './NewPatientInwardModal';
 import { generateMRN, formatDate } from '../../lib/utils';
 
-export const PatientsView: React.FC = () => {
-  const { patients, addPatient, prescriptions, labOrders, beds, inwardOpdToken, staff } = useHospital();
+interface PatientsViewProps {
+  openInwardSignal?: number;
+  patientsListSignal?: number;
+}
+
+export const PatientsView: React.FC<PatientsViewProps> = ({
+  openInwardSignal = 0,
+  patientsListSignal = 0,
+}) => {
+  const { patients, addPatient, updatePatient, prescriptions, labOrders, beds, inwardOpdToken, staff } = useHospital();
   const { showNotification } = useNotification();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBloodGroup, setSelectedBloodGroup] = useState<string>('all');
-  const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
+  const [isInwardModalOpen, setIsInwardModalOpen] = useState(() => openInwardSignal > 0);
+  const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
+  const [recentlySavedPatient, setRecentlySavedPatient] = useState<{
+    patient: Patient;
+    action: 'created' | 'updated';
+  } | null>(null);
   const [activeEmrPatient, setActiveEmrPatient] = useState<Patient | null>(null);
   const [tokenPatientTarget, setTokenPatientTarget] = useState<Patient | null>(null);
   const [issueDoctorId, setIssueDoctorId] = useState('');
@@ -44,12 +58,11 @@ export const PatientsView: React.FC = () => {
     return staff.filter((s) => s.role === 'doctor' || s.designation.toLowerCase().includes('consultant') || s.designation.toLowerCase().includes('doctor'));
   }, [staff]);
 
-  // New Patient Form State
-  const [formData, setFormData] = useState({
+  const createEmptyFormData = (): RegisterPatientFormData => ({
     firstName: '',
     lastName: '',
-    gender: 'Male' as 'Male' | 'Female' | 'Other',
-    dob: '15-06-1988',
+    gender: 'Male',
+    dob: '',
     phone: '',
     email: '',
     address: '',
@@ -57,9 +70,55 @@ export const PatientsView: React.FC = () => {
     allergies: '',
     emergencyContactName: '',
     emergencyContactPhone: '',
-    insuranceProvider: 'Star Health & Allied Insurance',
+    insuranceProvider: '',
     insurancePolicyNumber: '',
   });
+
+  // Patient Create / Update Form State
+  const [formData, setFormData] = useState<RegisterPatientFormData>(createEmptyFormData);
+
+  useEffect(() => {
+    if (openInwardSignal > 0) {
+      setEditingPatient(null);
+      setFormData(createEmptyFormData());
+      setActiveEmrPatient(null);
+      setIsInwardModalOpen(true);
+    }
+  }, [openInwardSignal]);
+
+  useEffect(() => {
+    if (patientsListSignal > 0 && openInwardSignal === 0) {
+      setEditingPatient(null);
+      setIsInwardModalOpen(false);
+    }
+  }, [patientsListSignal, openInwardSignal]);
+
+  const handleOpenInwardModal = () => {
+    setEditingPatient(null);
+    setFormData(createEmptyFormData());
+    setIsInwardModalOpen(true);
+  };
+
+  const handleOpenEditModal = (patient: Patient) => {
+    setActiveEmrPatient(null);
+    setEditingPatient(patient);
+    setFormData({
+      firstName: patient.firstName || '',
+      lastName: patient.lastName || '',
+      gender: patient.gender || 'Male',
+      dob: patient.dob ? formatDate(patient.dob) : '',
+      phone: patient.phone || '',
+      email: patient.email || '',
+      address: patient.address || '',
+      bloodGroup: patient.bloodGroup || 'O+',
+      allergies: (patient.allergies || []).join(', '),
+      emergencyContactName: patient.emergencyContactName || '',
+      emergencyContactPhone: patient.emergencyContactPhone || '',
+      insuranceProvider: patient.insuranceProvider || '',
+      insurancePolicyNumber: patient.insurancePolicyNumber || '',
+    });
+    setIsInwardModalOpen(true);
+  };
 
   const filteredPatients = patients.filter((p) => {
     const matchesSearch =
@@ -106,58 +165,75 @@ export const PatientsView: React.FC = () => {
     setTimeout(() => setTokenFeedback(null), 5000);
   };
 
-  const handleRegister = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.firstName || !formData.lastName || !formData.phone) {
-      alert('Please fill in required fields: First Name, Last Name, Phone Number');
+  const handleRegister = () => {
+    if (!formData.firstName.trim() || !formData.phone.trim()) {
       return;
     }
 
-    let age = 35;
-    if (formData.dob.includes('-')) {
-      const parts = formData.dob.split('-');
-      const year = parts[0].length === 4 ? Number(parts[0]) : Number(parts[2]);
-      if (!isNaN(year)) {
-        age = Math.max(1, new Date().getFullYear() - year);
+    let age = 0;
+    const rawDob = formData.dob?.trim();
+    if (rawDob && rawDob.includes('-')) {
+      const parts = rawDob.split('-');
+      const year = parts[0].length === 4 ? Number(parts[0]) : parts[2]?.length === 4 ? Number(parts[2]) : NaN;
+      if (!isNaN(year) && year >= 1900 && year <= new Date().getFullYear()) {
+        age = Math.max(0, new Date().getFullYear() - year);
       }
+    }
+
+    const parsedAllergies = formData.allergies
+      ? formData.allergies
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const payload = {
+      firstName: formData.firstName.trim(),
+      lastName: formData.lastName.trim(),
+      gender: formData.gender,
+      dob: rawDob ? formatDate(rawDob) : '',
+      age,
+      phone: formData.phone.trim(),
+      email: formData.email.trim(),
+      address: formData.address.trim() || '#12, Residency Road, Bengaluru, Karnataka',
+      bloodGroup: formData.bloodGroup,
+      allergies: parsedAllergies,
+      emergencyContactName: formData.emergencyContactName.trim(),
+      emergencyContactPhone: formData.emergencyContactPhone.trim(),
+      insuranceProvider: formData.insuranceProvider.trim(),
+      insurancePolicyNumber:
+        formData.insuranceProvider && formData.insuranceProvider !== 'Cash / Self-Pay'
+          ? formData.insurancePolicyNumber.trim()
+          : '',
+    };
+
+    if (editingPatient) {
+      updatePatient(editingPatient.id, payload);
+      const updatedPatient: Patient = { ...editingPatient, ...payload };
+      const fullName = [updatedPatient.firstName, updatedPatient.lastName].filter(Boolean).join(' ');
+      showNotification(`Patient ${fullName} (${updatedPatient.mrn}) details updated.`, 'success');
+      setRecentlySavedPatient({ patient: updatedPatient, action: 'updated' });
+      setSearchTerm('');
+      setSelectedBloodGroup('all');
+      setEditingPatient(null);
+      setIsInwardModalOpen(false);
+      setFormData(createEmptyFormData());
+      return;
     }
 
     const newPat = addPatient({
       mrn: generateMRN(),
-      firstName: formData.firstName,
-      lastName: formData.lastName,
-      gender: formData.gender,
-      dob: formatDate(formData.dob),
-      age,
-      phone: formData.phone,
-      email: formData.email,
-      address: formData.address || '#12, Residency Road, Bengaluru, Karnataka',
-      bloodGroup: formData.bloodGroup,
-      allergies: formData.allergies ? formData.allergies.split(',').map((s) => s.trim()) : [],
-      emergencyContactName: formData.emergencyContactName,
-      emergencyContactPhone: formData.emergencyContactPhone,
-      insuranceProvider: formData.insuranceProvider,
-      insurancePolicyNumber: formData.insurancePolicyNumber || 'INS-PENDING',
+      ...payload,
     });
 
-    setIsRegisterModalOpen(false);
-    setActiveEmrPatient(newPat);
-    showNotification(`Patient ${newPat.firstName} ${newPat.lastName} registered! Assigned MRN: ${newPat.mrn}`, 'success');
-    setFormData({
-      firstName: '',
-      lastName: '',
-      gender: 'Male',
-      dob: '15-06-1988',
-      phone: '',
-      email: '',
-      address: '',
-      bloodGroup: 'O+',
-      allergies: '',
-      emergencyContactName: '',
-      emergencyContactPhone: '',
-      insuranceProvider: 'Star Health & Allied Insurance',
-      insurancePolicyNumber: '',
-    });
+    setSearchTerm('');
+    setSelectedBloodGroup('all');
+    setRecentlySavedPatient({ patient: newPat, action: 'created' });
+    setActiveEmrPatient(null);
+    setIsInwardModalOpen(false);
+    const fullName = [newPat.firstName, newPat.lastName].filter(Boolean).join(' ');
+    showNotification(`Patient ${fullName} inwarded! Assigned MRN: ${newPat.mrn}`, 'success');
+    setFormData(createEmptyFormData());
   };
 
   // Find related patient clinical records
@@ -180,16 +256,16 @@ export const PatientsView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
             <Users className="w-5 h-5 text-sky-600" />
-            Patient Records & Electronic Health Records (EHR / EMR)
+            All Patients &amp; Electronic Health Records (EHR / EMR)
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Indian Medical Record System: ABHA/MRN records, PMJAY/TPA insurance coverage, vitals & allergies.
+            Indian Medical Record System: ABHA/MRN records, PMJAY/TPA insurance coverage, vitals &amp; allergies.
           </p>
         </div>
 
         <MuiButton
           variant="contained"
-          onClick={() => setIsRegisterModalOpen(true)}
+          onClick={handleOpenInwardModal}
           sx={{
             bgcolor: '#0284c7',
             '&:hover': { bgcolor: '#0369a1' },
@@ -203,9 +279,75 @@ export const PatientsView: React.FC = () => {
           }}
           startIcon={<UserPlus className="w-4 h-4" />}
         >
-          Register New Patient
+          New Patient Inward
         </MuiButton>
       </div>
+
+      {recentlySavedPatient && (
+        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <p className="font-bold text-sm text-emerald-950">
+                {recentlySavedPatient.action === 'created'
+                  ? 'New Patient Inward Completed'
+                  : 'Patient Record Updated'}{' '}
+                — {recentlySavedPatient.patient.firstName} {recentlySavedPatient.patient.lastName}
+              </p>
+              <p className="text-xs text-emerald-800 mt-0.5">
+                Hospital MRN: <span className="font-mono font-bold">{recentlySavedPatient.patient.mrn}</span> · Added to All Patients list below.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <MuiButton
+              size="small"
+              variant="contained"
+              onClick={() => {
+                setTokenPatientTarget(recentlySavedPatient.patient);
+                setIssueDoctorId(doctors[0]?.id || '');
+              }}
+              sx={{
+                bgcolor: '#059669',
+                '&:hover': { bgcolor: '#047857' },
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                borderRadius: '0.5rem',
+              }}
+              startIcon={<Ticket className="w-3.5 h-3.5" />}
+            >
+              Issue OPD Token
+            </MuiButton>
+            <MuiButton
+              size="small"
+              variant="outlined"
+              onClick={() => setActiveEmrPatient(recentlySavedPatient.patient)}
+              sx={{
+                color: '#0284c7',
+                borderColor: '#7dd3fc',
+                bgcolor: '#ffffff',
+                '&:hover': { bgcolor: '#f0f9ff' },
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                borderRadius: '0.5rem',
+              }}
+              startIcon={<Eye className="w-3.5 h-3.5" />}
+            >
+              View EMR
+            </MuiButton>
+            <button
+              type="button"
+              onClick={() => setRecentlySavedPatient(null)}
+              className="text-emerald-600 hover:text-emerald-900 text-xs font-semibold px-2 py-1"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {tokenFeedback && (
         <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center justify-between">
@@ -277,20 +419,33 @@ export const PatientsView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredPatients.map((patient) => {
                 const isAdmitted = beds.some((b) => b.currentPatientId === patient.id);
+                const isRecent = recentlySavedPatient?.patient.id === patient.id;
 
                 return (
-                  <tr key={patient.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr
+                    key={patient.id}
+                    className={
+                      isRecent
+                        ? 'bg-emerald-50/60 hover:bg-emerald-50 transition-colors'
+                        : 'hover:bg-slate-50/80 transition-colors'
+                    }
+                  >
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-full bg-sky-100 text-sky-700 font-bold flex items-center justify-center shrink-0">
-                          {patient.firstName[0]}
-                          {patient.lastName[0]}
+                          {patient.firstName?.[0] || ''}
+                          {patient.lastName?.[0] || ''}
                         </div>
                         <div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-slate-800 text-sm">
                               {patient.firstName} {patient.lastName}
                             </span>
+                            {isRecent && (
+                              <Badge variant="success" size="sm">
+                                {recentlySavedPatient.action === 'created' ? 'Just Inwarded' : 'Updated'}
+                              </Badge>
+                            )}
                             {isAdmitted && (
                               <Badge variant="danger" size="sm">
                                 Admitted
@@ -305,7 +460,12 @@ export const PatientsView: React.FC = () => {
                     </td>
 
                     <td className="py-3.5 px-4 text-slate-600">
-                      <span>{patient.gender}</span>, <span className="font-medium">{patient.age} yrs</span>
+                      <span>{patient.gender}</span>
+                      {patient.dob && patient.age > 0 && (
+                        <>
+                          , <span className="font-medium">{patient.age} yrs</span>
+                        </>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -320,10 +480,18 @@ export const PatientsView: React.FC = () => {
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span className="font-medium text-slate-700">{patient.insuranceProvider}</span>
-                      <p className="text-[10px] font-mono text-slate-400">
-                        {patient.insurancePolicyNumber}
-                      </p>
+                      {patient.insuranceProvider ? (
+                        <>
+                          <span className="font-medium text-slate-700">{patient.insuranceProvider}</span>
+                          {patient.insurancePolicyNumber && (
+                            <p className="text-[10px] font-mono text-slate-400">
+                              {patient.insurancePolicyNumber}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-400 text-[11px] italic">Not Specified</span>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -371,6 +539,29 @@ export const PatientsView: React.FC = () => {
                           </MuiButton>
                         </MuiTooltip>
 
+                        <MuiTooltip title="Edit / Update Patient Details" arrow>
+                          <MuiButton
+                            size="small"
+                            variant="outlined"
+                            onClick={() => handleOpenEditModal(patient)}
+                            sx={{
+                              color: '#475569',
+                              borderColor: '#cbd5e1',
+                              bgcolor: '#f8fafc',
+                              '&:hover': { bgcolor: '#f1f5f9', borderColor: '#94a3b8' },
+                              textTransform: 'none',
+                              fontWeight: 700,
+                              fontSize: '0.75rem',
+                              borderRadius: '0.5rem',
+                              py: 0.5,
+                              px: 1.5,
+                            }}
+                            startIcon={<Pencil className="w-3.5 h-3.5" />}
+                          >
+                            Edit
+                          </MuiButton>
+                        </MuiTooltip>
+
                         <MuiTooltip title="Open Electronic Medical Record (EMR) & Clinical History" arrow>
                           <MuiButton
                             size="small"
@@ -403,197 +594,19 @@ export const PatientsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Patient Registration Modal */}
-      <Modal
-        isOpen={isRegisterModalOpen}
-        onClose={() => setIsRegisterModalOpen(false)}
-        title="Register New Hospital Patient"
-        subtitle="Generates unique Medical Record Number (MRN) and initializes electronic record."
-        maxWidth="2xl"
-      >
-        <form onSubmit={handleRegister} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">First Name *</label>
-              <input
-                type="text"
-                required
-                value={formData.firstName}
-                onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                placeholder="e.g. Ramesh"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Last Name *</label>
-              <input
-                type="text"
-                required
-                value={formData.lastName}
-                onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                placeholder="e.g. Sharma"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Gender *</label>
-              <select
-                value={formData.gender}
-                onChange={(e) => setFormData({ ...formData, gender: e.target.value as any })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              >
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-            <DatePicker
-              label="Date of Birth (DD-MM-YYYY)"
-              required
-              value={formData.dob}
-              onChange={(val) => setFormData({ ...formData, dob: val })}
-            />
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Blood Group *</label>
-              <select
-                value={formData.bloodGroup}
-                onChange={(e) => setFormData({ ...formData, bloodGroup: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              >
-                <option value="A+">A+</option>
-                <option value="A-">A-</option>
-                <option value="B+">B+</option>
-                <option value="B-">B-</option>
-                <option value="O+">O+</option>
-                <option value="O-">O-</option>
-                <option value="AB+">AB+</option>
-                <option value="AB-">AB-</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Mobile Number (+91) *</label>
-              <input
-                type="tel"
-                required
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                placeholder="+91 98450 00000"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Email Address</label>
-              <input
-                type="email"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                placeholder="patient@example.com"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Residential Address (India)</label>
-            <input
-              type="text"
-              value={formData.address}
-              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-              placeholder="e.g. #42, Koramangala 5th Block, Bengaluru, Karnataka"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Known Drug Allergies
-              </label>
-              <input
-                type="text"
-                value={formData.allergies}
-                onChange={(e) => setFormData({ ...formData, allergies: e.target.value })}
-                placeholder="Comma separated: Penicillin, Sulfa, Aspirin"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Emergency Contact</label>
-              <input
-                type="text"
-                value={formData.emergencyContactName}
-                onChange={(e) => setFormData({ ...formData, emergencyContactName: e.target.value })}
-                placeholder="Name & Relationship (e.g. Meera Sharma - Spouse)"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Insurance / PMJAY Scheme</label>
-              <select
-                value={formData.insuranceProvider}
-                onChange={(e) => setFormData({ ...formData, insuranceProvider: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-              >
-                <option value="Star Health & Allied Insurance">Star Health & Allied Insurance</option>
-                <option value="Ayushman Bharat - PMJAY (Govt of India)">Ayushman Bharat - PMJAY (Govt of India)</option>
-                <option value="Medi Assist TPA (Corporate Cashless)">Medi Assist TPA (Corporate Cashless)</option>
-                <option value="HDFC ERGO Health Suraksha">HDFC ERGO Health Suraksha</option>
-                <option value="CGHS (Central Govt Health Scheme)">CGHS (Central Govt Health Scheme)</option>
-                <option value="Cash / Self-Pay">Cash / Self-Pay</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Policy / PMJAY Card #</label>
-              <input
-                type="text"
-                value={formData.insurancePolicyNumber}
-                onChange={(e) => setFormData({ ...formData, insurancePolicyNumber: e.target.value })}
-                placeholder="e.g. SH-88912-KA or PMJAY-1092"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-slate-200 flex justify-end gap-2">
-            <MuiButton
-              type="button"
-              variant="outlined"
-              onClick={() => setIsRegisterModalOpen(false)}
-              sx={{
-                textTransform: 'none',
-                borderColor: '#cbd5e1',
-                color: '#475569',
-                borderRadius: '0.5rem',
-                fontWeight: 600,
-              }}
-            >
-              Cancel
-            </MuiButton>
-            <MuiButton
-              type="submit"
-              variant="contained"
-              sx={{
-                textTransform: 'none',
-                bgcolor: '#0284c7',
-                '&:hover': { bgcolor: '#0369a1' },
-                borderRadius: '0.5rem',
-                fontWeight: 700,
-              }}
-            >
-              Complete Registration & Issue MRN
-            </MuiButton>
-          </div>
-        </form>
-      </Modal>
+      {/* New Patient Inward / Update Modal */}
+      <NewPatientInwardModal
+        isOpen={isInwardModalOpen}
+        onClose={() => {
+          setIsInwardModalOpen(false);
+          setEditingPatient(null);
+        }}
+        formData={formData}
+        setFormData={setFormData}
+        onSubmit={handleRegister}
+        mode={editingPatient ? 'edit' : 'create'}
+        editingMrn={editingPatient?.mrn}
+      />
 
       {/* Comprehensive Patient EMR Record Modal */}
       {activeEmrPatient && (
@@ -610,9 +623,12 @@ export const PatientsView: React.FC = () => {
               <div>
                 <p className="text-[10px] text-slate-400 uppercase font-bold">Demographics</p>
                 <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  {activeEmrPatient.gender}, {activeEmrPatient.age} yrs
+                  {activeEmrPatient.gender}
+                  {activeEmrPatient.dob && activeEmrPatient.age > 0 ? `, ${activeEmrPatient.age} yrs` : ''}
                 </p>
-                <p className="text-slate-500 text-[11px]">DOB: {formatDate(activeEmrPatient.dob)}</p>
+                {activeEmrPatient.dob && (
+                  <p className="text-slate-500 text-[11px]">DOB: {formatDate(activeEmrPatient.dob)}</p>
+                )}
               </div>
 
               <div>
@@ -634,13 +650,25 @@ export const PatientsView: React.FC = () => {
               </div>
 
               <div>
-                <p className="text-[10px] text-slate-400 uppercase font-bold">TPA / Insurance</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">TPA / Insurance</p>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditModal(activeEmrPatient)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-600 hover:text-sky-800"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    Update
+                  </button>
+                </div>
                 <p className="font-bold text-slate-800 text-xs mt-0.5">
-                  {activeEmrPatient.insuranceProvider}
+                  {activeEmrPatient.insuranceProvider || 'Not Specified'}
                 </p>
-                <p className="text-[10px] font-mono text-slate-500">
-                  {activeEmrPatient.insurancePolicyNumber}
-                </p>
+                {activeEmrPatient.insurancePolicyNumber && (
+                  <p className="text-[10px] font-mono text-slate-500">
+                    {activeEmrPatient.insurancePolicyNumber}
+                  </p>
+                )}
               </div>
             </div>
 

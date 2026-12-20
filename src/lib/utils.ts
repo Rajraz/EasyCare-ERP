@@ -60,6 +60,16 @@ export function formatDateTime(dateString: string): string {
   }
 }
 
+/** Timestamp recorded when an admin approves a purchase order (DD-MM-YYYY hh:mm am/pm). */
+export function formatApprovalTimestamp(date: Date = new Date()): string {
+  const time = date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return `${formatDate(date.toISOString())} ${time}`;
+}
+
 export function generateMRN(): string {
   const year = new Date().getFullYear();
   const randomNum = Math.floor(1000 + Math.random() * 9000);

@@ -36,7 +36,13 @@ import Tooltip from '@mui/material/Tooltip';
 import MuiBadge from '@mui/material/Badge';
 import { useHospital } from '../../context/HospitalContext';
 import { useNotification } from '../../context/NotificationContext';
-import { PharmacyItem, PharmacyBill, PharmacyBillItem, Prescription } from '../../types/hospital';
+import {
+  PharmacyItem,
+  PharmacyBill,
+  PharmacyBillItem,
+  PharmacyBillType,
+  Prescription,
+} from '../../types/hospital';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { StatCard } from '../common/StatCard';
@@ -45,6 +51,9 @@ import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
 import { formatCurrency, formatDate } from '../../lib/utils';
 
 const frequencyOptions = ['1-0-0', '0-0-1', '1-0-1', '1-1-1', '1-1-1-1', 'SOS'];
+const pharmacyBillTypes: PharmacyBillType[] = ['GST Tax Invoice', 'Cash Memo'];
+/** Bills saved before bill types existed are treated as GST Tax Invoices. */
+const getBillType = (bill: PharmacyBill): PharmacyBillType => bill.billType || 'GST Tax Invoice';
 
 export const PharmacyView: React.FC = () => {
   const {
@@ -101,6 +110,7 @@ export const PharmacyView: React.FC = () => {
 
   // Individual Medicine Billing State
   const [patientType, setPatientType] = useState<'Walk-in' | 'OPD' | 'IPD'>('Walk-in');
+  const [billType, setBillType] = useState<PharmacyBillType>('GST Tax Invoice');
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -222,6 +232,7 @@ export const PharmacyView: React.FC = () => {
     }
 
     const newBill = createPharmacyBill({
+      billType,
       patientType,
       patientName: customerName,
       patientPhone: customerPhone,
@@ -245,8 +256,9 @@ export const PharmacyView: React.FC = () => {
     setSelectedPatientId('');
     setSelectedDoctorId('');
     setDoctorName('');
+    setBillType('GST Tax Invoice');
     setSelectedInvoiceToPrint(newBill);
-    showNotification(`Generated GST Tax Invoice ${newBill.billNumber} for ${customerName}!`, 'success');
+    showNotification(`Generated ${newBill.billType} ${newBill.billNumber} for ${customerName}!`, 'success');
   };
 
   // Helper to calculate totals for prescription fulfillment
@@ -320,6 +332,7 @@ export const PharmacyView: React.FC = () => {
 
     // Create Pharmacy Bill
     const newBill = createPharmacyBill({
+      billType: 'GST Tax Invoice',
       patientType: 'OPD',
       patientName: selectedRxForDelivery.patientName,
       patientPhone: patientRecord?.phone || '+91 98450 12345',
@@ -567,7 +580,7 @@ export const PharmacyView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
                   {patientType !== 'Walk-in' ? (
                     <div>
                       <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
@@ -633,6 +646,25 @@ export const PharmacyView: React.FC = () => {
                         ))}
                       </select>
                     )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="bill-type" className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Bill Type <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      id="bill-type"
+                      required
+                      value={billType}
+                      onChange={(e) => setBillType(e.target.value as PharmacyBillType)}
+                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    >
+                      {pharmacyBillTypes.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -725,9 +757,14 @@ export const PharmacyView: React.FC = () => {
             <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col justify-between">
               <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 px-5 py-3.5">
                 <h3 className="font-medium text-zinc-900 dark:text-white text-sm">Bill Summary</h3>
-                <Badge variant="info" size="sm">
-                  {billingItems.length} items
-                </Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge variant={billType === 'GST Tax Invoice' ? 'info' : 'warning'} size="sm">
+                    {billType}
+                  </Badge>
+                  <Badge variant="neutral" size="sm">
+                    {billingItems.length} items
+                  </Badge>
+                </div>
               </div>
               <div className="p-5 space-y-5 flex-1 flex flex-col justify-between">
               <div>
@@ -763,7 +800,9 @@ export const PharmacyView: React.FC = () => {
                   </div>
 
                   <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md flex items-center justify-between text-sm">
-                    <span className="font-medium text-blue-900 dark:text-blue-200">NET PAYABLE:</span>
+                    <span className="font-medium text-blue-900 dark:text-blue-200 uppercase tracking-wide">
+                      Total Net Amount:
+                    </span>
                     <span className="font-bold text-lg text-blue-700 dark:text-blue-300 tabular-nums">
                       {formatCurrency(billNetTotal)}
                     </span>
@@ -942,16 +981,17 @@ export const PharmacyView: React.FC = () => {
           </div>
 
           <div className="overflow-auto max-h-[calc(100vh-340px)] min-h-[260px]">
-            <table className="w-full text-left text-xs min-w-[820px]">
+            <table className="w-full text-left text-xs min-w-[1080px]">
               <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
               <tr>
                 <th className="py-3 px-4 w-14 text-center">S.No</th>
                 <th className="py-3 px-4">Bill # &amp; Time</th>
+                <th className="py-3 px-4">Bill Type</th>
                 <th className="py-3 px-4">Patient / Customer</th>
                 <th className="py-3 px-4">Prescribing Doctor</th>
                 <th className="py-3 px-4">Items</th>
-                <th className="py-3 px-4">GST (5%)</th>
-                <th className="py-3 px-4">Net Total (₹)</th>
+                <th className="py-3 px-4 text-right">Total GST</th>
+                <th className="py-3 px-4 text-right">Net Amount (₹)</th>
                 <th className="py-3 px-4">Payment Mode</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -959,7 +999,7 @@ export const PharmacyView: React.FC = () => {
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {pharmacyBills.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-14 px-4 text-center">
+                  <td colSpan={10} className="py-14 px-4 text-center">
                     <Receipt className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
                     <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
                   </td>
@@ -970,11 +1010,17 @@ export const PharmacyView: React.FC = () => {
                   <td className="py-3 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
                     {idx + 1}
                   </td>
-                  <td className="py-3 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400">
+                  <td className="py-3 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                     {bill.billNumber}
                     <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-sans block font-normal tabular-nums">
                       {formatDate(bill.date)} {bill.time}
                     </span>
+                  </td>
+
+                  <td className="py-3 px-4 whitespace-nowrap">
+                    <Badge variant={getBillType(bill) === 'GST Tax Invoice' ? 'info' : 'warning'} size="sm">
+                      {getBillType(bill)}
+                    </Badge>
                   </td>
 
                   <td className="py-3 px-4">
@@ -984,13 +1030,17 @@ export const PharmacyView: React.FC = () => {
                     </p>
                   </td>
 
-                  <td className="py-3 px-4 text-zinc-700 dark:text-zinc-300">{bill.doctorName}</td>
+                  <td className="py-3 px-4 text-zinc-700 dark:text-zinc-300 whitespace-nowrap">{bill.doctorName}</td>
 
-                  <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 tabular-nums">{bill.items.length} Medicines</td>
+                  <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                    {bill.items.length} Medicines
+                  </td>
 
-                  <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 tabular-nums">{formatCurrency(bill.totalGstAmount)}</td>
+                  <td className="py-3 px-4 text-right text-zinc-600 dark:text-zinc-400 tabular-nums">
+                    {formatCurrency(bill.totalGstAmount)}
+                  </td>
 
-                  <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-white text-sm tabular-nums">
+                  <td className="py-3 px-4 text-right font-semibold text-zinc-900 dark:text-white text-sm tabular-nums">
                     {formatCurrency(bill.netTotal)}
                   </td>
 
@@ -1475,7 +1525,7 @@ export const PharmacyView: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-                  <span>GST (CGST 2.5% + SGST 2.5%)</span>
+                  <span>Total GST (CGST 2.5% + SGST 2.5%)</span>
                   <span className="tabular-nums">
                     {formatCurrency(linkedBill ? linkedBill.totalGstAmount : detailCalc.totalGstAmount)}
                   </span>
@@ -1488,7 +1538,7 @@ export const PharmacyView: React.FC = () => {
                 ))}
                 <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-sm">
                   <span className="font-semibold text-zinc-900 dark:text-white">
-                    {selectedRxDetails.isDispensed ? 'Total Paid' : 'Estimated Total Payable'}
+                    {selectedRxDetails.isDispensed ? 'Total Net Amount (Paid)' : 'Estimated Total Net Amount'}
                   </span>
                   <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums">
                     {formatCurrency(linkedBill ? linkedBill.netTotal : detailCalc.netTotal)}
@@ -1755,6 +1805,10 @@ export const PharmacyView: React.FC = () => {
                       <span>SGST (2.5%)</span>
                       <span className="tabular-nums">+{formatCurrency(rxCalc.sgstAmount)}</span>
                     </div>
+                    <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex justify-between font-semibold text-zinc-700 dark:text-zinc-300">
+                      <span>Total GST (CGST + SGST)</span>
+                      <span className="tabular-nums">{formatCurrency(rxCalc.totalGstAmount)}</span>
+                    </div>
                     {feeEntries.length > 0 && (
                       <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
                         <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
@@ -1770,7 +1824,7 @@ export const PharmacyView: React.FC = () => {
                     )}
                     <div className="mt-2 p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md flex items-center justify-between">
                       <span className="font-medium text-blue-900 dark:text-blue-200 text-xs uppercase tracking-wide">
-                        Total Payable
+                        Total Net Amount
                       </span>
                       <span className="font-bold text-lg text-blue-700 dark:text-blue-300 tabular-nums">
                         {formatCurrency(rxCalc.netTotal)}
@@ -1961,8 +2015,8 @@ export const PharmacyView: React.FC = () => {
         <Modal
           isOpen={Boolean(selectedInvoiceToPrint)}
           onClose={() => setSelectedInvoiceToPrint(null)}
-          title="Pharmacy GST Tax Invoice / Cash Memo"
-          subtitle={`Bill No: ${selectedInvoiceToPrint.billNumber}`}
+          title={`Pharmacy ${getBillType(selectedInvoiceToPrint)}`}
+          subtitle={`Bill No: ${selectedInvoiceToPrint.billNumber} · Bill Type: ${getBillType(selectedInvoiceToPrint)}`}
           maxWidth="4xl"
         >
           <div id="pharmacy-invoice-content" className="invoice-paper bg-white text-slate-900 border border-slate-200 rounded-lg p-4 sm:p-6 space-y-5 text-xs font-sans">
@@ -1982,7 +2036,7 @@ export const PharmacyView: React.FC = () => {
               </div>
               <div className="text-right">
                 <span className="font-bold text-xs border border-slate-400 text-slate-900 px-2 py-1 rounded">
-                  TAX INVOICE / CASH MEMO
+                  {getBillType(selectedInvoiceToPrint).toUpperCase()}
                 </span>
                 <p className="text-[11px] font-mono font-bold text-slate-900 mt-1.5">
                   {selectedInvoiceToPrint.billNumber}
@@ -2071,6 +2125,10 @@ export const PharmacyView: React.FC = () => {
                   <span>SGST (2.5%):</span>
                   <span>+{formatCurrency(selectedInvoiceToPrint.sgstAmount)}</span>
                 </div>
+                <div className="pt-2 border-t border-slate-200 flex justify-between font-semibold text-slate-700 text-[11px]">
+                  <span>Total GST (CGST + SGST):</span>
+                  <span>+{formatCurrency(selectedInvoiceToPrint.totalGstAmount)}</span>
+                </div>
                 {([
                   ['Consultation fee', selectedInvoiceToPrint.serviceFees?.consultation],
                   ['Dressing fee', selectedInvoiceToPrint.serviceFees?.dressing],
@@ -2080,7 +2138,7 @@ export const PharmacyView: React.FC = () => {
                   <div key={label} className="flex justify-between"><span>{label}</span><span>{formatCurrency(amount || 0)}</span></div>
                 ))}
                 <div className="pt-2 border-t border-slate-200 flex justify-between font-black text-sm text-slate-900">
-                  <span>TOTAL AMOUNT PAID:</span>
+                  <span>TOTAL NET AMOUNT:</span>
                   <span>{formatCurrency(selectedInvoiceToPrint.netTotal)}</span>
                 </div>
               </div>

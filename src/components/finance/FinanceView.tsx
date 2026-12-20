@@ -53,6 +53,8 @@ import {
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { formatCurrency, formatDate } from '../../lib/utils';
+import { DEFAULT_PAYMENT_TERM, PAYMENT_TERMS_OPTIONS } from '../../lib/paymentTerms';
+import { printDocumentContent } from '../../lib/print';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -104,6 +106,7 @@ export const FinanceView: React.FC = () => {
     runSmartAutoReconciliation,
     getProfitAndLossStatement,
     getBalanceSheetStatement,
+    hospitalProfile,
   } = useHospital();
 
   const [activeTab, setActiveTab] = useState<FinanceTab>('process');
@@ -174,7 +177,7 @@ export const FinanceView: React.FC = () => {
     vendorContact: vendors[0]?.phone || '+91 98201 44550',
     department: 'Central Hospital Pharmacy',
     expectedDeliveryDate: '05-11-2026',
-    paymentTerms: '30 Days Net',
+    paymentTerms: DEFAULT_PAYMENT_TERM,
     notes: '',
   });
 
@@ -197,6 +200,14 @@ export const FinanceView: React.FC = () => {
       taxRatePercent: 12,
     },
   ]);
+
+  // Live purchase-order totals shown in the create form
+  const poDraftSubtotal = poItems.reduce((acc, item) => acc + item.quantity * item.unitPrice, 0);
+  const poDraftTaxTotal = poItems.reduce(
+    (acc, item) => acc + (item.quantity * item.unitPrice * item.taxRatePercent) / 100,
+    0
+  );
+  const poDraftNetAmount = poDraftSubtotal + poDraftTaxTotal;
 
   // 3. GRN Form State
   const [grnForm, setGrnForm] = useState({
@@ -2998,14 +3009,22 @@ export const FinanceView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-slate-700 font-semibold mb-1">Payment Terms</label>
-              <input
-                type="text"
+              <label htmlFor="finance-po-payment-terms" className="block text-slate-700 font-semibold mb-1">
+                Payment Terms <span className="text-rose-500">*</span>
+              </label>
+              <select
+                id="finance-po-payment-terms"
+                required
                 value={poForm.paymentTerms}
                 onChange={(e) => setPoForm((prev) => ({ ...prev, paymentTerms: e.target.value }))}
-                placeholder="e.g. 30 Days Net from GRN Approval"
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
-              />
+              >
+                {PAYMENT_TERMS_OPTIONS.map((term) => (
+                  <option key={term} value={term}>
+                    {term}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -3100,20 +3119,36 @@ export const FinanceView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-4 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={() => setIsNewPoModalOpen(false)}
-              className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs"
-            >
-              Authorize & Issue PO
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 pt-4 border-t border-slate-200">
+            <div className="w-full sm:w-80 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-semibold">
+              <div className="flex justify-between text-slate-600">
+                <span>Subtotal (Taxable Value)</span>
+                <span className="text-slate-900 tabular-nums">{formatCurrency(poDraftSubtotal)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Total GST</span>
+                <span className="text-slate-900 tabular-nums">{formatCurrency(poDraftTaxTotal)}</span>
+              </div>
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between font-bold">
+                <span className="text-emerald-900 uppercase tracking-wide">Total Net Amount</span>
+                <span className="text-emerald-700 tabular-nums text-sm">{formatCurrency(poDraftNetAmount)}</span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsNewPoModalOpen(false)}
+                className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs"
+              >
+                Authorize & Issue PO
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -3600,60 +3635,137 @@ export const FinanceView: React.FC = () => {
           maxWidth="2xl"
         >
           <div className="space-y-4 text-xs font-medium">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">Department</span>
-                <p className="font-bold text-slate-800">{selectedPoForView.department}</p>
+            <div id="po-print-content" className="po-print-paper space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-700">Purchase Order</p>
+                  <h2 className="text-base font-bold text-slate-900 mt-0.5">
+                    {hospitalProfile?.hospitalName || 'Easy Care Hospital'}
+                  </h2>
+                  <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                    {hospitalProfile?.address || 'Pharmacy Procurement Department'}
+                  </p>
+                  {hospitalProfile?.gstin && (
+                    <p className="text-[11px] text-slate-500 font-medium">GSTIN: {hospitalProfile.gstin}</p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">PO Number</span>
+                  <p className="font-mono font-bold text-slate-900 mt-0.5">{selectedPoForView.poNumber}</p>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">Delivery Date</span>
-                <p className="font-bold text-slate-800">{selectedPoForView.expectedDeliveryDate}</p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Department</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.department}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Order Date</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.orderDate}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Delivery Date</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.expectedDeliveryDate}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Payment Terms</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.paymentTerms}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Status</span>
+                  <p>
+                    <Badge variant="success">{selectedPoForView.status}</Badge>
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Created By</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.createdBy}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Approved By</span>
+                  <p className="font-bold text-slate-800">{selectedPoForView.approvedBy || '—'}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Vendor GSTIN</span>
+                  <p className="font-mono font-bold text-slate-800">{selectedPoForView.vendorGstin || '—'}</p>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">Payment Terms</span>
-                <p className="font-bold text-slate-800">{selectedPoForView.paymentTerms}</p>
+
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="po-print-table w-full text-left text-xs">
+                  <thead className="bg-slate-100 font-bold text-slate-700">
+                    <tr>
+                      <th className="py-2 px-3">Item</th>
+                      <th className="py-2 px-3 text-center">Qty</th>
+                      <th className="py-2 px-3 text-right">Unit Rate</th>
+                      <th className="py-2 px-3 text-right">GST</th>
+                      <th className="py-2 px-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {selectedPoForView.items.map((i) => (
+                      <tr key={i.id}>
+                        <td className="py-2 px-3 font-semibold text-slate-800">{i.itemName}</td>
+                        <td className="py-2 px-3 text-center">
+                          {i.quantity} {i.unit}
+                        </td>
+                        <td className="py-2 px-3 text-right">{formatCurrency(i.unitPrice)}</td>
+                        <td className="py-2 px-3 text-right">
+                          {formatCurrency(i.taxAmount)}
+                          <span className="block text-[10px] text-slate-400 font-semibold">{i.taxRatePercent}%</span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-bold text-slate-900">
+                          {formatCurrency(i.totalPrice)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">Status</span>
-                <p>
-                  <Badge variant="success">{selectedPoForView.status}</Badge>
+
+              {selectedPoForView.notes && (
+                <p className="text-[11px] text-slate-600">
+                  <span className="font-bold text-slate-700">Notes: </span>
+                  {selectedPoForView.notes}
                 </p>
+              )}
+
+              <div className="flex justify-end">
+                <div className="w-full sm:w-80 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-semibold">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Subtotal (Taxable Value)</span>
+                    <span className="text-slate-900 tabular-nums">{formatCurrency(selectedPoForView.subtotal)}</span>
+                  </div>
+                  {selectedPoForView.discountTotal > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Discount</span>
+                      <span className="tabular-nums">-{formatCurrency(selectedPoForView.discountTotal)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-slate-600">
+                    <span>Total GST</span>
+                    <span className="text-slate-900 tabular-nums">{formatCurrency(selectedPoForView.taxTotal)}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between font-bold">
+                    <span className="text-emerald-900 uppercase tracking-wide">Total Net Amount</span>
+                    <span className="text-emerald-700 tabular-nums text-sm">
+                      {formatCurrency(selectedPoForView.grandTotal)}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden">
-              <thead className="bg-slate-100 font-bold text-slate-700">
-                <tr>
-                  <th className="py-2 px-3">Item</th>
-                  <th className="py-2 px-3 text-center">Qty</th>
-                  <th className="py-2 px-3 text-right">Unit Rate</th>
-                  <th className="py-2 px-3 text-right">GST</th>
-                  <th className="py-2 px-3 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {selectedPoForView.items.map((i) => (
-                  <tr key={i.id}>
-                    <td className="py-2 px-3 font-semibold text-slate-800">{i.itemName}</td>
-                    <td className="py-2 px-3 text-center">
-                      {i.quantity} {i.unit}
-                    </td>
-                    <td className="py-2 px-3 text-right">{formatCurrency(i.unitPrice)}</td>
-                    <td className="py-2 px-3 text-right">{formatCurrency(i.taxAmount)}</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-900">
-                      {formatCurrency(i.totalPrice)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200 font-bold text-sm">
-              <span>Grand Total Payable:</span>
-              <span className="text-emerald-700">{formatCurrency(selectedPoForView.grandTotal)}</span>
-            </div>
-
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => printDocumentContent('po-print-content', 'po-print-sheet', 'printing-po')}
+                className="px-4 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-bold inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print PO
+              </button>
               <button
                 onClick={() => setSelectedPoForView(null)}
                 className="px-4 py-1.5 bg-slate-800 text-white rounded-xl font-bold"

@@ -20,17 +20,21 @@ import {
   FileText,
   Building2,
   AlertCircle,
+  Printer,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { GrnItem, PurchaseOrder, PurchaseOrderStatus } from '../../types/hospital';
-import { formatCurrency, formatDate } from '../../lib/utils';
+import { formatApprovalTimestamp, formatCurrency, formatDate } from '../../lib/utils';
+import { DEFAULT_PAYMENT_TERM, PAYMENT_TERMS_OPTIONS } from '../../lib/paymentTerms';
+import { printDocumentContent } from '../../lib/print';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { StatCard } from '../common/StatCard';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
+import { PurchaseOrderDocument } from './PurchaseOrderDocument';
 
 type Section = 'po' | 'grn' | 'clearance';
 type OrderLine = { medicineId: string; quantity: number; price: number; tax: number };
@@ -100,6 +104,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     purchaseBills,
     clearPurchaseBill,
     pharmacyItems,
+    hospitalProfile,
   } = useHospital();
   const { currentRole, currentUser } = useAuth();
   const { showNotification } = useNotification();
@@ -117,7 +122,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const [orderOpen, setOrderOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [viewPo, setViewPo] = useState<PurchaseOrder | null>(null);
-  const [sharePo, setSharePo] = useState<PurchaseOrder | null>(null);
+  const [sharePoId, setSharePoId] = useState<string | null>(null);
   const [viewBillId, setViewBillId] = useState<string | null>(null);
 
   // New PO form state
@@ -126,7 +131,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const [contact, setContact] = useState('');
   const [gstin, setGstin] = useState('');
   const [delivery, setDelivery] = useState(isoToday());
-  const [paymentTerms, setPaymentTerms] = useState('Net 30 days');
+  const [paymentTerms, setPaymentTerms] = useState(DEFAULT_PAYMENT_TERM);
   const [poNotes, setPoNotes] = useState('');
   const [lines, setLines] = useState<OrderLine[]>([blankLine()]);
 
@@ -144,6 +149,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     () => purchaseOrders.filter((p) => p.department.toLowerCase().includes('pharmacy')),
     [purchaseOrders]
   );
+  // Always read the shared PO from live state so approval details are never stale.
+  const sharePo = orders.find((p) => p.id === sharePoId) || null;
   const receipts = useMemo(
     () => goodsReceiptNotes.filter((g) => orders.some((p) => p.id === g.poId)),
     [goodsReceiptNotes, orders]
@@ -203,6 +210,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
   const subtotal = lines.reduce((n, l) => n + l.quantity * l.price, 0);
   const tax = lines.reduce((n, l) => n + (l.quantity * l.price * l.tax) / 100, 0);
+  const netAmount = subtotal + tax;
 
   const openOrder = () => {
     setSelectedVendorId('');
@@ -210,7 +218,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     setContact('');
     setGstin('');
     setDelivery(isoToday());
-    setPaymentTerms('Net 30 days');
+    setPaymentTerms(DEFAULT_PAYMENT_TERM);
     setPoNotes('');
     setLines([blankLine()]);
     setError('');
@@ -265,8 +273,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
       subtotal,
       taxTotal: tax,
       discountTotal: 0,
-      grandTotal: subtotal + tax,
-      paymentTerms: paymentTerms.trim() || 'Net 30 days',
+      grandTotal: netAmount,
+      paymentTerms: paymentTerms || DEFAULT_PAYMENT_TERM,
       notes: poNotes.trim() || undefined,
       status: 'pending_approval',
       createdBy: actor,
@@ -276,9 +284,10 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   };
 
   const handleApprovePo = (po: PurchaseOrder) => {
-    updatePurchaseOrderStatus(po.id, 'approved', actor);
+    const approvedAt = formatApprovalTimestamp();
+    updatePurchaseOrderStatus(po.id, 'approved', actor, approvedAt);
     if (viewPo?.id === po.id) {
-      setViewPo({ ...po, status: 'approved', approvedBy: actor, approvedAt: today() });
+      setViewPo({ ...po, status: 'approved', approvedBy: actor, approvedAt });
     }
     showNotification(`Purchase Order ${po.poNumber} approved by ${actor}.`, 'success');
   };
@@ -376,7 +385,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
       po.vendorGstin ? `GSTIN: ${po.vendorGstin}` : '',
       `Order Date: ${po.orderDate}`,
       `Expected Delivery: ${po.expectedDeliveryDate}`,
-      `Approved By: ${po.approvedBy || 'Admin'}${po.approvedAt ? ` (${po.approvedAt})` : ''}`,
+      `Approved By: ${po.approvedBy || 'Pending approval'}`,
+      `Approved At: ${po.approvedAt || 'Not recorded'}`,
       '',
       'Items:',
       ...po.items.map(
@@ -384,13 +394,19 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
           `${idx + 1}. ${i.itemName} × ${i.quantity} ${i.unit} @ ${formatCurrency(i.unitPrice)} (+${i.taxRatePercent}% GST) = ${formatCurrency(i.totalPrice)}`
       ),
       '',
-      `Subtotal: ${formatCurrency(po.subtotal)}`,
-      `GST Total: ${formatCurrency(po.taxTotal)}`,
-      `Grand Total: ${formatCurrency(po.grandTotal)}`,
+      `Subtotal (Taxable Value): ${formatCurrency(po.subtotal)}`,
+      `Total GST: ${formatCurrency(po.taxTotal)}`,
+      `Total Net Amount: ${formatCurrency(po.grandTotal)}`,
       `Payment Terms: ${po.paymentTerms}`,
     ]
       .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
       .join('\n');
+
+  const printPurchaseOrder = () =>
+    printDocumentContent('po-print-content', 'po-print-sheet', 'printing-po');
+
+  const printSharedPurchaseOrder = () =>
+    printDocumentContent('share-po-print-content', 'po-print-sheet', 'printing-po');
 
   const getWhatsAppUrl = (po: PurchaseOrder) => {
     const text = encodeURIComponent(buildShareText(po));
@@ -831,7 +847,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           {po.approvedBy && (
                             <button
                               type="button"
-                              onClick={() => setSharePo(po)}
+                              onClick={() => setSharePoId(po.id)}
                               className="px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-xs font-medium inline-flex items-center gap-1 transition-colors"
                             >
                               <Share2 className="w-3.5 h-3.5" />
@@ -1178,12 +1194,22 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
             </div>
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label className={labelCls}>Payment Terms</label>
-                <input
-                  className={inputCls}
+                <label htmlFor="pharmacy-po-payment-terms" className={labelCls}>
+                  Payment Terms <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  id="pharmacy-po-payment-terms"
+                  required
+                  className={`${inputCls} cursor-pointer`}
                   value={paymentTerms}
                   onChange={(e) => setPaymentTerms(e.target.value)}
-                />
+                >
+                  {PAYMENT_TERMS_OPTIONS.map((term) => (
+                    <option key={term} value={term}>
+                      {term}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className={labelCls}>Notes (Optional)</label>
@@ -1293,13 +1319,28 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
               ))}
             </div>
 
-            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap justify-between items-center gap-2 text-xs">
-              <div className="text-zinc-500 dark:text-zinc-400 tabular-nums">
-                Subtotal: <strong className="text-zinc-800 dark:text-zinc-200">{formatCurrency(subtotal)}</strong> · GST:{' '}
-                <strong className="text-zinc-800 dark:text-zinc-200">{formatCurrency(tax)}</strong>
-              </div>
-              <div className="px-3 py-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-semibold text-blue-700 dark:text-blue-300 tabular-nums text-sm">
-                Grand Total: {formatCurrency(subtotal + tax)}
+            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
+              <div className="w-full sm:w-80 space-y-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 p-3.5 text-xs">
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                  <span>Subtotal (Taxable Value)</span>
+                  <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
+                    {formatCurrency(subtotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                  <span>Total GST</span>
+                  <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
+                    {formatCurrency(tax)}
+                  </span>
+                </div>
+                <div className="p-3 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 flex items-center justify-between">
+                  <span className="font-medium text-blue-900 dark:text-blue-200 uppercase tracking-wide">
+                    Total Net Amount
+                  </span>
+                  <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums text-sm">
+                    {formatCurrency(netAmount)}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -1523,7 +1564,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
         </form>
       </Modal>
 
-      {/* Modal: View Purchase Order */}
+      {/* Modal: View / Print Purchase Order */}
       {viewPo && (
         <Modal
           isOpen
@@ -1533,117 +1574,75 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
           maxWidth="2xl"
         >
           <div className="space-y-4 text-xs font-sans">
-            <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Supplier</span>
-                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewPo.vendorName}</p>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Status</span>
-                <div className="mt-0.5">
-                  <Badge variant={getPoBadgeVariant(viewPo.status)} size="sm">
-                    <span className="capitalize">{labelize(viewPo.status)}</span>
-                  </Badge>
-                </div>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Created By</span>
-                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewPo.createdBy}</p>
-              </div>
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Approved By</span>
-                <p className="font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
-                  {viewPo.approvedBy || 'Awaiting approval'}
-                </p>
-                {viewPo.approvedAt && (
-                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">{viewPo.approvedAt}</p>
-                )}
-              </div>
-            </div>
+            <PurchaseOrderDocument
+              po={viewPo}
+              hospitalProfile={hospitalProfile}
+              contentId="po-print-content"
+            />
 
-            <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
-                  <tr>
-                    <th className="py-2.5 px-3 w-12 text-center">S.No</th>
-                    <th className="py-2.5 px-3">Medicine</th>
-                    <th className="py-2.5 px-3 text-center">Qty</th>
-                    <th className="py-2.5 px-3 text-right">Rate</th>
-                    <th className="py-2.5 px-3 text-right">GST</th>
-                    <th className="py-2.5 px-3 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                  {viewPo.items.map((item, idx) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
-                      <td className="py-2.5 px-3 font-medium text-zinc-900 dark:text-white">{item.itemName}</td>
-                      <td className="py-2.5 px-3 text-center tabular-nums">{item.quantity}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(item.unitPrice)}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">{item.taxRatePercent}%</td>
-                      <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
-                        {formatCurrency(item.totalPrice)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-              <div className="px-3 py-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 font-semibold text-sm tabular-nums">
-                Grand Total: {formatCurrency(viewPo.grandTotal)}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {isAdmin && ['pending_approval', 'draft'].includes(viewPo.status) && (
-                  <button type="button" onClick={() => handleApprovePo(viewPo)} className={primaryBtn}>
-                    <CheckCircle2 className="w-4 h-4" />
-                    Approve Purchase Order
-                  </button>
-                )}
-                {viewPo.approvedBy && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const po = viewPo;
-                      setViewPo(null);
-                      setSharePo(po);
-                    }}
-                    className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium inline-flex items-center gap-1.5 transition-colors"
-                  >
-                    <Share2 className="w-4 h-4" />
-                    Share PO
-                  </button>
-                )}
-                <button type="button" className={secondaryBtn} onClick={() => setViewPo(null)}>
-                  Close
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+              <button type="button" onClick={printPurchaseOrder} className={secondaryBtn}>
+                <Printer className="w-3.5 h-3.5" />
+                Print PO
+              </button>
+              {isAdmin && ['pending_approval', 'draft'].includes(viewPo.status) && (
+                <button type="button" onClick={() => handleApprovePo(viewPo)} className={primaryBtn}>
+                  <CheckCircle2 className="w-4 h-4" />
+                  Approve Purchase Order
                 </button>
-              </div>
+              )}
+              {viewPo.approvedBy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = viewPo.id;
+                    setViewPo(null);
+                    setSharePoId(id);
+                  }}
+                  className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" />
+                  Share PO
+                </button>
+              )}
+              <button type="button" className={secondaryBtn} onClick={() => setViewPo(null)}>
+                Close
+              </button>
             </div>
           </div>
         </Modal>
       )}
 
-      {/* Modal: Share Approved Purchase Order (Email & WhatsApp) */}
+      {/* Modal: Share Approved Purchase Order (Same Print Page UI + Email & WhatsApp) */}
       {sharePo && (
         <Modal
           isOpen
-          onClose={() => setSharePo(null)}
+          onClose={() => setSharePoId(null)}
           title={`Share Purchase Order ${sharePo.poNumber}`}
-          subtitle={`Approved by ${sharePo.approvedBy || 'Admin'} · Ready to send to ${sharePo.vendorName}`}
-          maxWidth="lg"
+          subtitle={`Approved by ${sharePo.approvedBy || 'Pending approval'}${
+            sharePo.approvedAt ? ` at ${sharePo.approvedAt}` : ''
+          } · Ready to send to ${sharePo.vendorName}`}
+          maxWidth="2xl"
         >
           <div className="space-y-4 font-sans text-xs">
-            <div className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                Message Preview
-              </p>
-              <pre className="whitespace-pre-wrap font-mono text-[11px] text-zinc-800 dark:text-zinc-200 leading-relaxed max-h-60 overflow-y-auto">
-                {buildShareText(sharePo)}
-              </pre>
+            {/* Identical Print-Page PO Preview (includes Approved By & Approved At) */}
+            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-4 sm:p-5">
+              <PurchaseOrderDocument
+                po={sharePo}
+                hospitalProfile={hospitalProfile}
+                contentId="share-po-print-content"
+              />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={printSharedPurchaseOrder}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100 text-sm font-medium transition-colors"
+              >
+                <Printer className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                Print / Save PDF
+              </button>
               <a
                 href={getMailtoUrl(sharePo)}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium transition-opacity"
@@ -1671,7 +1670,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                 <Copy className="w-3.5 h-3.5" />
                 Copy Details
               </button>
-              <button type="button" className={secondaryBtn} onClick={() => setSharePo(null)}>
+              <button type="button" className={secondaryBtn} onClick={() => setSharePoId(null)}>
                 Close
               </button>
             </div>

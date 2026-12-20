@@ -357,9 +357,12 @@ export interface PharmacyBillItem {
   totalPrice: number;
 }
 
+export type PharmacyBillType = 'GST Tax Invoice' | 'Cash Memo';
+
 export interface PharmacyBill {
   id: string;
   billNumber: string;
+  billType: PharmacyBillType;
   patientType: 'OPD' | 'IPD' | 'Walk-in';
   patientName: string;
   patientPhone: string;
@@ -782,4 +785,3 @@ export interface BalanceSheetStatement {
   isBalanced: boolean;
   variance: number;
 }
-

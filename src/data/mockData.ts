@@ -901,6 +901,7 @@ export const initialPharmacyBills: PharmacyBill[] = [
   {
     id: 'pb-1',
     billNumber: 'PHARM-2026-8801',
+    billType: 'Cash Memo',
     patientType: 'Walk-in',
     patientName: 'Arun Kumar',
     patientPhone: '+91 98450 99123',
@@ -923,6 +924,7 @@ export const initialPharmacyBills: PharmacyBill[] = [
   {
     id: 'pb-2',
     billNumber: 'PHARM-2026-8802',
+    billType: 'GST Tax Invoice',
     patientType: 'OPD',
     patientName: 'Meenakshi Sundaram',
     patientPhone: '+91 98452 40221',
@@ -1998,4 +2000,3 @@ export const initialBankStatement: BankStatementTransaction[] = [
     reconciliationStatus: 'unmatched',
   },
 ];
-

@@ -72,7 +72,7 @@ import {
   initialHospitalProfile,
 } from '../data/mockData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { formatDate } from '../lib/utils';
+import { formatApprovalTimestamp, formatDate } from '../lib/utils';
 
 const getTodayDateStr = (): string => {
   const d = new Date();
@@ -202,7 +202,12 @@ interface HospitalContextType {
   vendors: Vendor[];
   purchaseOrders: PurchaseOrder[];
   addPurchaseOrder: (po: Omit<PurchaseOrder, 'id' | 'createdAt'>) => PurchaseOrder;
-  updatePurchaseOrderStatus: (id: string, status: PurchaseOrderStatus, approvedBy?: string) => void;
+  updatePurchaseOrderStatus: (
+    id: string,
+    status: PurchaseOrderStatus,
+    approvedBy?: string,
+    approvedAt?: string
+  ) => void;
   goodsReceiptNotes: GoodsReceiptNote[];
   addGoodsReceiptNote: (
     grn: Omit<GoodsReceiptNote, 'id' | 'createdAt'>,
@@ -1090,7 +1095,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       type: 'income',
       category: 'Pharmacy Sales',
       amount: billData.netTotal,
-      description: `Retail Medicine GST Bill ${billNumber} for ${billData.patientName}`,
+      description: `Retail Medicine ${billData.billType} ${billNumber} for ${billData.patientName}`,
       paymentChannel: billData.paymentMode,
     });
 
@@ -1206,14 +1211,13 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return newPO;
   };
 
-  const updatePurchaseOrderStatus = (id: string, status: PurchaseOrderStatus, approvedBy?: string) => {
-    const approvedAt = approvedBy
-      ? `${formatDate(new Date().toISOString())} ${new Date().toLocaleTimeString('en-IN', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
-        })}`
-      : undefined;
+  const updatePurchaseOrderStatus = (
+    id: string,
+    status: PurchaseOrderStatus,
+    approvedBy?: string,
+    approvalTimestamp?: string
+  ) => {
+    const approvedAt = approvedBy ? approvalTimestamp || formatApprovalTimestamp() : undefined;
     setPurchaseOrders((prev) =>
       prev.map((p) =>
         p.id === id

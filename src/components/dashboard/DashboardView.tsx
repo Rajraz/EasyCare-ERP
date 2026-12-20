@@ -6,18 +6,15 @@ import {
   UserCheck2,
   AlertTriangle,
   HeartPulse,
-  PlusCircle,
+  Plus,
   AlertCircle,
   Ambulance,
   Pill,
+  ArrowRight,
+  Clock,
 } from 'lucide-react';
-import {
-  Button as MuiButton,
-  Tooltip as MuiTooltip,
-  LinearProgress,
-  Chip as MuiChip,
-} from '@mui/material';
 import { useHospital } from '../../context/HospitalContext';
+import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../common/StatCard';
 import { Badge } from '../common/Badge';
 import { formatCurrency, formatDate } from '../../lib/utils';
@@ -41,6 +38,7 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewPatientInward }) => {
+  const { currentUser } = useAuth();
   const {
     patients,
     beds,
@@ -56,7 +54,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
   // Calculated Metrics
   const totalBeds = beds.length;
   const occupiedBeds = beds.filter((b) => b.status === 'occupied').length;
-  const bedOccupancyRate = Math.round((occupiedBeds / totalBeds) * 100);
+  const bedOccupancyRate = totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
 
   const activeStaffOnDuty = attendance.filter((a) => a.clockIn && !a.clockOut).length;
 
@@ -80,200 +78,76 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
 
   // Department revenue data in Indian Rupees
   const departmentRevenueData = [
-    { name: 'Cardiology & CTVS', value: 420000, color: '#0284c7' },
-    { name: 'ICU & Critical Care', value: 380000, color: '#0d9488' },
+    { name: 'Cardiology & CTVS', value: 420000, color: '#3b82f6' },
+    { name: 'ICU & Critical Care', value: 380000, color: '#10b981' },
     { name: 'Casualty & Trauma', value: 290000, color: '#f59e0b' },
     { name: 'Central Pharmacy', value: 245000, color: '#8b5cf6' },
-    { name: 'Pathology & Lab', value: 168000, color: '#ec4899' },
+    { name: 'Pathology & Lab', value: 168000, color: '#f43f5e' },
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Top Welcome & Summary Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-sky-950 to-slate-900 rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/30 text-emerald-300 border border-emerald-400/30">
-                NABH ACCREDITED • LIVE HOSPITAL OPERATIONS
-              </span>
-              <span className="text-xs text-slate-300 font-mono">
-                Date: {formatDate(new Date().toISOString())}
-              </span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight">
-              Easy Care Executive Command Center
+    <div className="space-y-8">
+      {/* Clean Minimalist Greeting & Actions Header (Reference Dashboard.jsx) */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+        <div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white">
+              Welcome back, {currentUser?.firstName || 'Admin'}
             </h1>
-            <p className="text-xs text-slate-300 max-w-2xl mt-1">
-              Unified hospital-wide clinical, staff attendance, duty permissions, pharmacy, laboratory, and financial
-              intelligence dashboard (Indian Healthcare Standards).
-            </p>
+            <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-400">
+              NABH Live
+            </span>
           </div>
+          <p className="text-zinc-500 dark:text-zinc-400 text-sm mt-1">
+            Here&apos;s what&apos;s happening across hospital departments today · {formatDate(new Date().toISOString())}
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <MuiTooltip title="Open New Patient Inward modal to register a patient" arrow>
-              <MuiButton
-                variant="contained"
-                onClick={() => (onNewPatientInward ? onNewPatientInward() : onNavigate('patients'))}
-                sx={{
-                  bgcolor: '#0284c7',
-                  '&:hover': { bgcolor: '#0369a1' },
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.75rem',
-                  py: 1,
-                  px: 2,
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }}
-                startIcon={<PlusCircle className="w-4 h-4" />}
-              >
-                New Patient Inward
-              </MuiButton>
-            </MuiTooltip>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('wards')}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <BedDouble className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+            Bed Allocator
+          </button>
 
-            <MuiTooltip title="Central pharmacy counter, retail & prescription fulfillment" arrow>
-              <MuiButton
-                variant="contained"
-                onClick={() => onNavigate('pharmacy')}
-                sx={{
-                  bgcolor: '#0d9488',
-                  '&:hover': { bgcolor: '#0f766e' },
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.75rem',
-                  py: 1,
-                  px: 2,
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }}
-                startIcon={<Pill className="w-4 h-4" />}
-              >
-                Medicine Billing
-              </MuiButton>
-            </MuiTooltip>
+          <button
+            type="button"
+            onClick={() => onNavigate('billing')}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <Receipt className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+            Patient Bill
+          </button>
 
-            <MuiTooltip title="Interactive ICU, Emergency & General ward floor map" arrow>
-              <MuiButton
-                variant="outlined"
-                onClick={() => onNavigate('wards')}
-                sx={{
-                  color: '#e2e8f0',
-                  borderColor: '#334155',
-                  bgcolor: '#1e293b',
-                  '&:hover': { bgcolor: '#334155', borderColor: '#475569' },
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.75rem',
-                  py: 1,
-                  px: 2,
-                }}
-                startIcon={<BedDouble className="w-4 h-4" />}
-              >
-                Bed Allocator
-              </MuiButton>
-            </MuiTooltip>
+          <button
+            type="button"
+            onClick={() => onNavigate('pharmacy')}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <Pill className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+            Medicine Billing
+          </button>
 
-            <MuiTooltip title="Patient settlement, GST invoices & TPA claims" arrow>
-              <MuiButton
-                variant="outlined"
-                onClick={() => onNavigate('billing')}
-                sx={{
-                  color: '#e2e8f0',
-                  borderColor: '#334155',
-                  bgcolor: '#1e293b',
-                  '&:hover': { bgcolor: '#334155', borderColor: '#475569' },
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.75rem',
-                  py: 1,
-                  px: 2,
-                }}
-                startIcon={<Receipt className="w-4 h-4" />}
-              >
-                Patient Bill
-              </MuiButton>
-            </MuiTooltip>
-          </div>
+          <button
+            type="button"
+            onClick={() => (onNewPatientInward ? onNewPatientInward() : onNavigate('patients'))}
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white hover:opacity-90 transition-opacity font-medium"
+          >
+            <Plus className="w-4 h-4" />
+            New Patient Inward
+          </button>
         </div>
       </div>
 
-      {/* Critical Alert Bar (if abnormal lab or low stock meds) */}
-      {(abnormalLabOrders.length > 0 || lowStockDrugs.length > 0) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {abnormalLabOrders.length > 0 && (
-            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-center justify-between text-xs text-rose-800 shadow-xs">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-rose-100 rounded-lg text-rose-600">
-                  <AlertCircle className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="font-bold">Critical Diagnostic Alert</p>
-                  <p className="text-[11px] text-rose-700">
-                    {abnormalLabOrders[0].patientName} - {abnormalLabOrders[0].testName}:{' '}
-                    <span className="font-semibold">{abnormalLabOrders[0].resultValue} {abnormalLabOrders[0].unit}</span> (Critical High)
-                  </p>
-                </div>
-              </div>
-              <MuiButton
-                variant="contained"
-                size="small"
-                onClick={() => onNavigate('laboratory')}
-                sx={{
-                  bgcolor: '#e11d48',
-                  '&:hover': { bgcolor: '#be123c' },
-                  textTransform: 'none',
-                  fontWeight: 700,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.5rem',
-                }}
-              >
-                Review LIS
-              </MuiButton>
-            </div>
-          )}
-
-          {lowStockDrugs.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center justify-between text-xs text-amber-800 shadow-xs">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-amber-100 rounded-lg text-amber-600">
-                  <AlertTriangle className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="font-bold">Formulary Low Stock Alert</p>
-                  <p className="text-[11px] text-amber-700">
-                    {lowStockDrugs[0].name} has only {lowStockDrugs[0].stockQuantity} units left (Reorder threshold: {lowStockDrugs[0].reorderLevel}).
-                  </p>
-                </div>
-              </div>
-              <MuiButton
-                variant="contained"
-                size="small"
-                onClick={() => onNavigate('pharmacy')}
-                sx={{
-                  bgcolor: '#d97706',
-                  '&:hover': { bgcolor: '#b45309' },
-                  textTransform: 'none',
-                  fontWeight: 700,
-                  fontSize: '0.75rem',
-                  borderRadius: '0.5rem',
-                }}
-              >
-                Restock
-              </MuiButton>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Primary KPI Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Primary KPI Stats Grid (Reference StatsGrid.jsx) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <StatCard
           title="Bed Occupancy"
           value={`${bedOccupancyRate}%`}
-          subtitle={`${occupiedBeds} occupied / ${totalBeds} total beds`}
+          subtitle={`${occupiedBeds} of ${totalBeds} beds occupied`}
           icon={BedDouble}
           color="blue"
           trend={{ value: '+4.2%', isPositive: true }}
@@ -291,290 +165,460 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
         <StatCard
           title="Staff On Duty"
           value={`${activeStaffOnDuty} / ${staff.length}`}
-          subtitle="Across 7 clinical departments"
+          subtitle="across 7 clinical departments"
           icon={UserCheck2}
-          color="indigo"
+          color="purple"
           onClick={() => onNavigate('hrm')}
         />
         <StatCard
           title="Daily Collections"
           value={formatCurrency(totalRevenueToday)}
-          subtitle="Direct cashier, UPI & PMJAY"
+          subtitle="direct cashier, UPI & PMJAY"
           icon={Receipt}
-          color="purple"
+          color="amber"
           trend={{ value: '+8.6%', isPositive: true }}
           onClick={() => onNavigate('billing')}
         />
       </div>
 
-      {/* Visual Analytics Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Weekly Inpatient Flow */}
-        <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-sm font-bold text-slate-800">Weekly Patient Flow & Emergency Casualty Triage</h2>
-              <p className="text-xs text-slate-500">Admissions vs Discharges vs Casualty 108 Emergency Walk-ins</p>
+      {/* Compact Inline Alerts (Only shown when active) */}
+      {(abnormalLabOrders.length > 0 || lowStockDrugs.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {abnormalLabOrders.length > 0 && (
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-md bg-rose-500/10 text-rose-500 shrink-0">
+                  <AlertCircle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-zinc-900 dark:text-white">
+                    Critical Diagnostic Alert
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    {abnormalLabOrders[0].patientName} · {abnormalLabOrders[0].testName}:{' '}
+                    <span className="font-medium text-rose-600 dark:text-rose-400">
+                      {abnormalLabOrders[0].resultValue} {abnormalLabOrders[0].unit}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('laboratory')}
+                className="px-3 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+              >
+                Review LIS
+              </button>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600">
-              Last 7 Days
-            </span>
+          )}
+
+          {lowStockDrugs.length > 0 && (
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-md bg-amber-500/10 text-amber-500 shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-zinc-900 dark:text-white">
+                    Formulary Low Stock Alert
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    {lowStockDrugs[0].name} · {lowStockDrugs[0].stockQuantity} units left (min{' '}
+                    {lowStockDrugs[0].reorderLevel})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('pharmacy')}
+                className="px-3 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+              >
+                Restock
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Asymmetric 2 + 1 Column Layout (Reference Dashboard.jsx) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left Main Area (lg:col-span-2) */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Weekly Patient Flow Analytics Card */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-medium text-zinc-800 dark:text-zinc-200">
+                  Weekly Patient Flow & Emergency Triage
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Admissions vs discharges vs casualty 108 walk-ins
+                </p>
+              </div>
+              <span className="text-xs px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 shrink-0">
+                Last 7 Days
+              </span>
+            </div>
+
+            <div className="p-5">
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={admissionTrendData}
+                    margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
+                  >
+                    <XAxis dataKey="day" stroke="#71717a" fontSize={11} tickLine={false} axisLine={false} />
+                    <YAxis stroke="#71717a" fontSize={11} tickLine={false} axisLine={false} />
+                    <RechartsTooltip
+                      contentStyle={{
+                        backgroundColor: '#18181b',
+                        border: '1px solid #27272a',
+                        borderRadius: '6px',
+                        color: '#f4f4f5',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend
+                      iconType="circle"
+                      wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }}
+                    />
+                    <Bar dataKey="admissions" name="Admissions" fill="#3b82f6" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="discharges" name="Discharges" fill="#10b981" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="emergency" name="Casualty / Trauma" fill="#f43f5e" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
           </div>
 
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={admissionTrendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <XAxis dataKey="day" stroke="#94a3b8" fontSize={11} />
-                <YAxis stroke="#94a3b8" fontSize={11} />
-                <RechartsTooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderRadius: '8px',
-                    color: '#fff',
-                    fontSize: '12px',
-                  }}
-                />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                <Bar dataKey="admissions" name="Admissions" fill="#0284c7" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="discharges" name="Discharges" fill="#0d9488" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="emergency" name="Casualty / Trauma" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+          {/* ICU & Critical Care Beds Overview (Reference ProjectOverview.jsx style) */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-medium text-zinc-800 dark:text-zinc-200">
+                  ICU & Critical Care Beds
+                </h2>
+                <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                  {occupiedBeds}/{totalBeds}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('wards')}
+                className="text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 flex items-center gap-1 transition-colors"
+              >
+                View all <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Occupancy Progress Bar */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-zinc-500 dark:text-zinc-400">Hospital Occupancy</span>
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300 tabular-nums">
+                    {bedOccupancyRate}%
+                  </span>
+                </div>
+                <div className="w-full bg-zinc-200 dark:bg-zinc-800 rounded h-1.5 overflow-hidden">
+                  <div
+                    className={`h-1.5 rounded transition-all ${
+                      bedOccupancyRate > 85
+                        ? 'bg-rose-500'
+                        : bedOccupancyRate > 70
+                        ? 'bg-amber-500'
+                        : 'bg-blue-500'
+                    }`}
+                    style={{ width: `${bedOccupancyRate}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Clean Bed Cards Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {beds.slice(0, 6).map((bed) => {
+                  const statusBadge = {
+                    available: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-400',
+                    occupied: 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-400',
+                    cleaning: 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-400',
+                    maintenance: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+                  }[bed.status];
+
+                  return (
+                    <div
+                      key={bed.id}
+                      onClick={() => onNavigate('wards')}
+                      className="p-3.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="font-semibold text-xs text-zinc-900 dark:text-white">
+                          {bed.bedNumber}
+                        </span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded capitalize font-medium ${statusBadge}`}>
+                          {bed.status}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-zinc-700 dark:text-zinc-200 truncate">
+                        {bed.currentPatientName || 'Vacant / Ready'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-500 mt-0.5 truncate">
+                        {bed.wardName}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Surgery (OT) Schedule Feed (Reference RecentActivity.jsx style) */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 py-4 flex items-center justify-between">
+              <h2 className="text-base font-medium text-zinc-800 dark:text-zinc-200">
+                Active Surgery (OT) Schedule
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('operations')}
+                className="text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 flex items-center gap-1 transition-colors"
+              >
+                Operations <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {otSchedules.length === 0 ? (
+              <div className="p-10 text-center">
+                <div className="w-12 h-12 mx-auto mb-3 bg-zinc-100 dark:bg-zinc-800 rounded-full flex items-center justify-center">
+                  <Clock className="w-6 h-6 text-zinc-500 dark:text-zinc-400" />
+                </div>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">No active surgeries scheduled</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {otSchedules.map((ot) => (
+                  <div
+                    key={ot.id}
+                    className="p-4 sm:px-5 hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors"
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <div className="p-2 bg-zinc-100 dark:bg-zinc-800 rounded-lg shrink-0">
+                        <HeartPulse
+                          className={`w-4 h-4 ${
+                            ot.status === 'in_progress'
+                              ? 'text-rose-500'
+                              : 'text-blue-500'
+                          }`}
+                        />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2 mb-1">
+                          <h4 className="text-sm font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                            {ot.surgeryName}
+                          </h4>
+                          <Badge
+                            variant={ot.status === 'in_progress' ? 'danger' : 'info'}
+                            size="sm"
+                          >
+                            {ot.status.replace('_', ' ')}
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                          <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                            {ot.room}
+                          </span>
+                          <span>Patient: {ot.patientName}</span>
+                          <span>Surgeon: {ot.leadSurgeon}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Revenue Distribution */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="text-sm font-bold text-slate-800">Departmental Revenue (₹)</h2>
+        {/* Right Summary Rail (Reference TasksSummary.jsx style) */}
+        <div className="space-y-6">
+          {/* Departmental Revenue Card */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-4 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-md">
+                  <Receipt className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                </div>
+                <h3 className="text-sm font-medium text-zinc-800 dark:text-white">
+                  Department Revenue (₹)
+                </h3>
+              </div>
               <button
+                type="button"
                 onClick={() => onNavigate('finance')}
-                className="text-xs text-sky-600 hover:underline font-semibold"
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium"
               >
                 ERP Ledger
               </button>
             </div>
-            <p className="text-xs text-slate-500 mb-4">Gross monthly contribution by specialty in Indian Rupees</p>
 
-            <div className="h-44 w-full flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={departmentRevenueData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={65}
-                    innerRadius={45}
-                    paddingAngle={3}
-                  >
-                    {departmentRevenueData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip
-                    formatter={(val: number) => formatCurrency(val)}
-                    contentStyle={{ backgroundColor: '#0f172a', borderRadius: '8px', color: '#fff', fontSize: '11px' }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 pt-2 border-t border-slate-100">
-            {departmentRevenueData.slice(0, 4).map((d) => (
-              <div key={d.name} className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
-                  <span className="text-slate-600 truncate max-w-[140px]">{d.name}</span>
-                </div>
-                <span className="font-semibold text-slate-800">{formatCurrency(d.value)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Lower Multi-Module Operational Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Critical Care Bed Snapshot */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-              <BedDouble className="w-4 h-4 text-sky-600" />
-              ICU & Critical Care Beds
-            </h2>
-            <MuiButton
-              size="small"
-              onClick={() => onNavigate('wards')}
-              sx={{ textTransform: 'none', fontSize: '0.75rem', fontWeight: 600, color: '#0284c7' }}
-            >
-              Full Floor Map
-            </MuiButton>
-          </div>
-
-          <div className="mb-3">
-            <div className="flex justify-between items-center text-xs mb-1">
-              <span className="text-slate-500 font-medium">Hospital Inpatient Occupancy</span>
-              <span className="font-bold text-sky-700">{bedOccupancyRate}%</span>
-            </div>
-            <LinearProgress
-              variant="determinate"
-              value={bedOccupancyRate}
-              sx={{
-                height: 6,
-                borderRadius: 3,
-                bgcolor: '#e2e8f0',
-                '& .MuiLinearProgress-bar': {
-                  bgcolor: bedOccupancyRate > 85 ? '#e11d48' : bedOccupancyRate > 70 ? '#f59e0b' : '#0d9488',
-                },
-              }}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            {beds.slice(0, 6).map((bed) => {
-              const statusColors = {
-                available: 'bg-emerald-50 border-emerald-300 text-emerald-800',
-                occupied: 'bg-rose-50 border-rose-300 text-rose-800',
-                cleaning: 'bg-amber-50 border-amber-300 text-amber-800',
-                maintenance: 'bg-slate-100 border-slate-300 text-slate-700',
-              }[bed.status];
-
-              return (
-                <div
-                  key={bed.id}
-                  className={`p-3 rounded-xl border ${statusColors} flex flex-col justify-between`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs">{bed.bedNumber}</span>
-                    <span className="text-[10px] capitalize font-medium">{bed.status}</span>
-                  </div>
-                  <p className="text-[11px] truncate font-semibold mt-1">
-                    {bed.currentPatientName || 'Vacant / Ready'}
-                  </p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">{bed.wardName}</p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Live Operation Theatre (OT) & Ambulance */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <HeartPulse className="w-4 h-4 text-rose-600" />
-                Active Surgery (OT) Schedule
-              </h2>
-              <MuiButton
-                size="small"
-                onClick={() => onNavigate('operations')}
-                sx={{ textTransform: 'none', fontSize: '0.75rem', fontWeight: 600, color: '#0284c7' }}
-              >
-                Operations
-              </MuiButton>
-            </div>
-
-            <div className="space-y-2.5">
-              {otSchedules.map((ot) => (
-                <div
-                  key={ot.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-800">{ot.room}</span>
-                    <Badge
-                      variant={ot.status === 'in_progress' ? 'danger' : 'info'}
-                      size="sm"
+            <div className="p-4">
+              <div className="h-44 w-full flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={departmentRevenueData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      outerRadius={66}
+                      innerRadius={46}
+                      paddingAngle={2}
+                      stroke="none"
                     >
-                      {ot.status.replace('_', ' ')}
-                    </Badge>
+                      {departmentRevenueData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <RechartsTooltip
+                      formatter={(val: number) => formatCurrency(val)}
+                      contentStyle={{
+                        backgroundColor: '#18181b',
+                        border: '1px solid #27272a',
+                        borderRadius: '6px',
+                        color: '#f4f4f5',
+                        fontSize: '12px',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                {departmentRevenueData.slice(0, 5).map((d) => (
+                  <div key={d.name} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: d.color }}
+                      />
+                      <span className="text-zinc-600 dark:text-zinc-400 truncate">{d.name}</span>
+                    </div>
+                    <span className="font-medium text-zinc-800 dark:text-zinc-200 tabular-nums shrink-0 ml-2">
+                      {formatCurrency(d.value)}
+                    </span>
                   </div>
-                  <p className="font-semibold text-sky-700">{ot.surgeryName}</p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Patient: {ot.patientName}</span>
-                    <span>Surgeon: {ot.leadSurgeon}</span>
-                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Central Pharmacy Status Card */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-4 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-md">
+                  <Pill className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
                 </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 text-slate-600">
-              <Ambulance className="w-4 h-4 text-emerald-600" />
-              <span>108 Rapid Response Ambulance Fleet:</span>
-            </div>
-            <span className="font-bold text-emerald-700">
-              {ambulances.filter((a) => a.status === 'available').length} of {ambulances.length} Ready
-            </span>
-          </div>
-        </div>
-
-        {/* Formulary & Individual Medicine Billing Desk */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <Pill className="w-4 h-4 text-teal-600" />
-                Central Pharmacy Status (₹)
-              </h2>
-              <MuiButton
-                size="small"
-                onClick={() => onNavigate('pharmacy')}
-                sx={{ textTransform: 'none', fontSize: '0.75rem', fontWeight: 600, color: '#0d9488' }}
-              >
-                Pharmacy Desk
-              </MuiButton>
+                <h3 className="text-sm font-medium text-zinc-800 dark:text-white">
+                  Central Pharmacy
+                </h3>
+              </div>
+              <span className="px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-400 tabular-nums">
+                {pharmacyItems.length}
+              </span>
             </div>
 
-            <div className="space-y-2">
+            <div className="p-4 space-y-2.5">
               {pharmacyItems.slice(0, 4).map((med) => (
                 <div
                   key={med.id}
-                  className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/50 flex items-center justify-between text-xs"
+                  onClick={() => onNavigate('pharmacy')}
+                  className="p-3 rounded-md bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-between gap-2"
                 >
-                  <div>
-                    <p className="font-bold text-slate-800">{med.name}</p>
-                    <p className="text-[10px] text-slate-500">{med.genericName}</p>
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-medium text-zinc-800 dark:text-white truncate">
+                      {med.name}
+                    </h4>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                      {med.genericName}
+                    </p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span
-                      className={`text-xs font-bold ${
-                        med.stockQuantity <= med.reorderLevel ? 'text-rose-600' : 'text-slate-700'
+                      className={`text-xs font-medium tabular-nums ${
+                        med.stockQuantity <= med.reorderLevel
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-zinc-700 dark:text-zinc-300'
                       }`}
                     >
-                      {med.stockQuantity} in stock
+                      {med.stockQuantity} left
                     </span>
-                    <p className="text-[10px] text-slate-500">{formatCurrency(med.unitPrice)}</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-500 tabular-nums">
+                      {formatCurrency(med.unitPrice)}
+                    </p>
                   </div>
                 </div>
               ))}
+
+              <button
+                type="button"
+                onClick={() => onNavigate('pharmacy')}
+                className="w-full mt-2 py-2 px-3 rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white text-xs font-medium hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
+              >
+                <Pill className="w-3.5 h-3.5" />
+                Open Medicine Billing (GST)
+              </button>
             </div>
           </div>
 
-          <MuiButton
-            variant="contained"
-            fullWidth
-            onClick={() => onNavigate('pharmacy')}
-            sx={{
-              mt: 2,
-              bgcolor: '#0d9488',
-              '&:hover': { bgcolor: '#0f766e' },
-              textTransform: 'none',
-              fontWeight: 700,
-              fontSize: '0.75rem',
-              borderRadius: '0.75rem',
-              py: 1,
-            }}
-            startIcon={<Pill className="w-4 h-4" />}
-          >
-            Individual Medicine Billing Counter (GST)
-          </MuiButton>
+          {/* 108 Rapid Response Ambulance Fleet Card */}
+          <div className="bg-white dark:bg-zinc-950 dark:bg-gradient-to-br dark:from-zinc-800/70 dark:to-zinc-900/50 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-lg transition-all overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-4 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-md">
+                  <Ambulance className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                </div>
+                <h3 className="text-sm font-medium text-zinc-800 dark:text-white">
+                  108 Ambulance Fleet
+                </h3>
+              </div>
+              <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-400 tabular-nums">
+                {ambulances.filter((a) => a.status === 'available').length}/{ambulances.length} Ready
+              </span>
+            </div>
+
+            <div className="p-4 space-y-2">
+              {ambulances.slice(0, 3).map((amb) => (
+                <div
+                  key={amb.id}
+                  onClick={() => onNavigate('operations')}
+                  className="p-2.5 rounded-md bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                      {amb.vehicleNumber}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                      {amb.driverName || 'Standby crew'}
+                    </p>
+                  </div>
+                  <Badge
+                    variant={amb.status === 'available' ? 'success' : 'warning'}
+                    size="sm"
+                  >
+                    {amb.status.replace('_', ' ')}
+                  </Badge>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => onNavigate('operations')}
+                className="flex items-center justify-center w-full text-xs text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-white pt-2 transition-colors"
+              >
+                Manage Fleet <ArrowRight className="w-3 h-3 ml-1.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

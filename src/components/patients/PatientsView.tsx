@@ -5,43 +5,52 @@ import {
   Search,
   FileText,
   Activity,
-  Heart,
-  Shield,
   Phone,
-  Calendar,
+  MapPin,
   AlertCircle,
   Eye,
   CheckCircle,
   Ticket,
   Pencil,
+  BedDouble,
+  UserCheck,
+  Calendar,
+  Droplets,
+  X,
 } from 'lucide-react';
-import {
-  Button as MuiButton,
-  Chip as MuiChip,
-  Tooltip as MuiTooltip,
-} from '@mui/material';
 import { useHospital } from '../../context/HospitalContext';
 import { useNotification } from '../../context/NotificationContext';
 import { Patient } from '../../types/hospital';
 import { Modal } from '../common/Modal';
+import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { Badge } from '../common/Badge';
-import { NewPatientInwardModal, RegisterPatientFormData } from './NewPatientInwardModal';
+import { StatCard } from '../common/StatCard';
+import { NewPatientInwardPage, PatientInwardFormData } from './NewPatientInwardPage';
 import { generateMRN, formatDate } from '../../lib/utils';
 
 interface PatientsViewProps {
   openInwardSignal?: number;
   patientsListSignal?: number;
+  onPatientCreated?: (patientId: string) => void;
 }
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+const MARITAL_STATUSES = ['Single', 'Married', 'Divorced', 'Widowed', 'Other'];
 
 export const PatientsView: React.FC<PatientsViewProps> = ({
   openInwardSignal = 0,
   patientsListSignal = 0,
+  onPatientCreated,
 }) => {
-  const { patients, addPatient, updatePatient, prescriptions, labOrders, beds, inwardOpdToken, staff } = useHospital();
+  const { patients, addPatient, updatePatient, prescriptions, labOrders, beds, inwardOpdToken, staff } =
+    useHospital();
   const { showNotification } = useNotification();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedBloodGroup, setSelectedBloodGroup] = useState<string>('all');
+  const [selectedGender, setSelectedGender] = useState<string>('all');
+  const [selectedMaritalStatus, setSelectedMaritalStatus] = useState<string>('all');
   const [isInwardModalOpen, setIsInwardModalOpen] = useState(() => openInwardSignal > 0);
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
   const [recentlySavedPatient, setRecentlySavedPatient] = useState<{
@@ -53,29 +62,41 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   const [issueDoctorId, setIssueDoctorId] = useState('');
   const [issueReason, setIssueReason] = useState('General Consultation & Health Check');
   const [tokenFeedback, setTokenFeedback] = useState<string | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   const doctors = React.useMemo(() => {
-    return staff.filter((s) => s.role === 'doctor' || s.designation.toLowerCase().includes('consultant') || s.designation.toLowerCase().includes('doctor'));
+    return staff.filter(
+      (s) =>
+        s.role === 'doctor' ||
+        s.designation.toLowerCase().includes('consultant') ||
+        s.designation.toLowerCase().includes('doctor')
+    );
   }, [staff]);
 
-  const createEmptyFormData = (): RegisterPatientFormData => ({
-    firstName: '',
-    lastName: '',
+  const createEmptyFormData = (): PatientInwardFormData => ({
+    name: '',
     gender: 'Male',
+    age: '',
     dob: '',
+    maritalStatus: '',
     phone: '',
-    email: '',
-    address: '',
+    emergencyContactPhone: '',
     bloodGroup: 'O+',
+    address: '',
+    photoUrl: '',
+    email: '',
     allergies: '',
     emergencyContactName: '',
-    emergencyContactPhone: '',
     insuranceProvider: '',
     insurancePolicyNumber: '',
   });
 
   // Patient Create / Update Form State
-  const [formData, setFormData] = useState<RegisterPatientFormData>(createEmptyFormData);
+  const [formData, setFormData] = useState<PatientInwardFormData>(createEmptyFormData);
 
   useEffect(() => {
     if (openInwardSignal > 0) {
@@ -102,35 +123,66 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
   const handleOpenEditModal = (patient: Patient) => {
     setActiveEmrPatient(null);
     setEditingPatient(patient);
+    const fullName = [patient.firstName, patient.lastName].filter(Boolean).join(' ').trim();
     setFormData({
-      firstName: patient.firstName || '',
-      lastName: patient.lastName || '',
+      name: fullName,
       gender: patient.gender || 'Male',
+      age: patient.age ? String(patient.age) : '',
       dob: patient.dob ? formatDate(patient.dob) : '',
+      maritalStatus: patient.maritalStatus || '',
       phone: patient.phone || '',
-      email: patient.email || '',
+      emergencyContactPhone: patient.emergencyContactPhone || '',
+      bloodGroup: patient.bloodGroup || '',
       address: patient.address || '',
-      bloodGroup: patient.bloodGroup || 'O+',
+      photoUrl: patient.photoUrl || '',
+      email: patient.email || '',
       allergies: (patient.allergies || []).join(', '),
       emergencyContactName: patient.emergencyContactName || '',
-      emergencyContactPhone: patient.emergencyContactPhone || '',
       insuranceProvider: patient.insuranceProvider || '',
       insurancePolicyNumber: patient.insurancePolicyNumber || '',
     });
     setIsInwardModalOpen(true);
   };
 
+  const hasActiveFilters =
+    Boolean(searchTerm.trim()) ||
+    selectedBloodGroup !== 'all' ||
+    selectedGender !== 'all' ||
+    selectedMaritalStatus !== 'all';
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setSelectedBloodGroup('all');
+    setSelectedGender('all');
+    setSelectedMaritalStatus('all');
+  };
+
   const filteredPatients = patients.filter((p) => {
+    const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
-      `${p.firstName} ${p.lastName}`.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.mrn.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.phone.includes(searchTerm);
+      !q ||
+      `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) ||
+      p.mrn.toLowerCase().includes(q) ||
+      p.phone.toLowerCase().includes(q) ||
+      (p.emergencyContactPhone || '').toLowerCase().includes(q) ||
+      (p.address || '').toLowerCase().includes(q);
 
-    const matchesBlood =
-      selectedBloodGroup === 'all' || p.bloodGroup === selectedBloodGroup;
+    const matchesBlood = selectedBloodGroup === 'all' || p.bloodGroup === selectedBloodGroup;
+    const matchesGender = selectedGender === 'all' || p.gender === selectedGender;
+    const matchesMarital =
+      selectedMaritalStatus === 'all' ||
+      (p.maritalStatus || '').toLowerCase() === selectedMaritalStatus.toLowerCase();
 
-    return matchesSearch && matchesBlood;
+    return matchesSearch && matchesBlood && matchesGender && matchesMarital;
   });
+
+  // Summary Metrics
+  const admittedCount = patients.filter((p) => beds.some((b) => b.currentPatientId === p.id)).length;
+  const opdCount = Math.max(0, patients.length - admittedCount);
+  const todayStr = formatDate(new Date().toISOString());
+  const registeredTodayCount = patients.filter(
+    (p) => p.registeredDate && formatDate(p.registeredDate) === todayStr
+  ).length;
 
   const handleIssueTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,28 +205,41 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       doctorId: assignedDoc?.id || 'staff-2',
       doctorName: docName,
       department: assignedDoc?.departmentName || 'General OPD',
-      roomNumber: assignedDoc?.departmentName?.includes('Cardiology') ? 'OPD Chamber 101' : 'OPD Chamber 204',
+      roomNumber: assignedDoc?.departmentName?.includes('Cardiology')
+        ? 'OPD Chamber 101'
+        : 'OPD Chamber 204',
       priority: 'normal',
       reason: issueReason,
       inwardedBy: 'Front Desk Receptionist',
     });
 
     setTokenPatientTarget(null);
-    showNotification(`OPD Token ${tok.tokenDisplay} inwarded for ${tokenPatientTarget.firstName}! Queue position #${tok.tokenNumber}.`, 'success');
-    setTokenFeedback(`OPD Token ${tok.tokenDisplay} successfully inwarded for ${tokenPatientTarget.firstName}! Queue position #${tok.tokenNumber}.`);
+    showNotification(
+      `OPD Token ${tok.tokenDisplay} inwarded for ${tokenPatientTarget.firstName}! Queue position #${tok.tokenNumber}.`,
+      'success'
+    );
+    setTokenFeedback(
+      `OPD Token ${tok.tokenDisplay} successfully inwarded for ${tokenPatientTarget.firstName}! Queue position #${tok.tokenNumber}.`
+    );
     setTimeout(() => setTokenFeedback(null), 5000);
   };
 
   const handleRegister = () => {
-    if (!formData.firstName.trim() || !formData.phone.trim()) {
+    const trimmedName = formData.name.trim();
+    if (!trimmedName || !formData.gender || !formData.phone.trim() || !formData.address.trim()) {
       return;
     }
 
-    let age = 0;
+    const nameParts = trimmedName.split(/\s+/);
+    const firstName = nameParts[0] || trimmedName;
+    const lastName = nameParts.slice(1).join(' ');
+
     const rawDob = formData.dob?.trim();
-    if (rawDob && rawDob.includes('-')) {
+    let age = formData.age.trim() ? Math.max(0, Math.min(130, Number(formData.age) || 0)) : 0;
+    if (!formData.age.trim() && rawDob && rawDob.includes('-')) {
       const parts = rawDob.split('-');
-      const year = parts[0].length === 4 ? Number(parts[0]) : parts[2]?.length === 4 ? Number(parts[2]) : NaN;
+      const year =
+        parts[0].length === 4 ? Number(parts[0]) : parts[2]?.length === 4 ? Number(parts[2]) : NaN;
       if (!isNaN(year) && year >= 1900 && year <= new Date().getFullYear()) {
         age = Math.max(0, new Date().getFullYear() - year);
       }
@@ -188,15 +253,17 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       : [];
 
     const payload = {
-      firstName: formData.firstName.trim(),
-      lastName: formData.lastName.trim(),
-      gender: formData.gender,
+      firstName,
+      lastName,
+      gender: formData.gender as 'Male' | 'Female' | 'Other',
       dob: rawDob ? formatDate(rawDob) : '',
       age,
+      maritalStatus: formData.maritalStatus.trim(),
       phone: formData.phone.trim(),
       email: formData.email.trim(),
-      address: formData.address.trim() || '#12, Residency Road, Bengaluru, Karnataka',
-      bloodGroup: formData.bloodGroup,
+      address: formData.address.trim(),
+      bloodGroup: formData.bloodGroup.trim(),
+      photoUrl: formData.photoUrl || '',
       allergies: parsedAllergies,
       emergencyContactName: formData.emergencyContactName.trim(),
       emergencyContactPhone: formData.emergencyContactPhone.trim(),
@@ -213,8 +280,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       const fullName = [updatedPatient.firstName, updatedPatient.lastName].filter(Boolean).join(' ');
       showNotification(`Patient ${fullName} (${updatedPatient.mrn}) details updated.`, 'success');
       setRecentlySavedPatient({ patient: updatedPatient, action: 'updated' });
-      setSearchTerm('');
-      setSelectedBloodGroup('all');
+      clearFilters();
       setEditingPatient(null);
       setIsInwardModalOpen(false);
       setFormData(createEmptyFormData());
@@ -226,467 +292,628 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       ...payload,
     });
 
-    setSearchTerm('');
-    setSelectedBloodGroup('all');
+    clearFilters();
     setRecentlySavedPatient({ patient: newPat, action: 'created' });
     setActiveEmrPatient(null);
     setIsInwardModalOpen(false);
     const fullName = [newPat.firstName, newPat.lastName].filter(Boolean).join(' ');
     showNotification(`Patient ${fullName} inwarded! Assigned MRN: ${newPat.mrn}`, 'success');
     setFormData(createEmptyFormData());
+    onPatientCreated?.(newPat.id);
   };
 
   // Find related patient clinical records
   const patientPrescriptions = activeEmrPatient
-    ? prescriptions.filter((p) => p.patientId === activeEmrPatient.id || p.patientMrn === activeEmrPatient.mrn)
+    ? prescriptions.filter(
+        (p) => p.patientId === activeEmrPatient.id || p.patientMrn === activeEmrPatient.mrn
+      )
     : [];
 
   const patientLabOrders = activeEmrPatient
-    ? labOrders.filter((l) => l.patientId === activeEmrPatient.id || l.patientMrn === activeEmrPatient.mrn)
+    ? labOrders.filter(
+        (l) => l.patientId === activeEmrPatient.id || l.patientMrn === activeEmrPatient.mrn
+      )
     : [];
 
   const patientBed = activeEmrPatient
     ? beds.find((b) => b.currentPatientId === activeEmrPatient.id)
     : null;
 
+  // Render New Patient Inward / Edit as a dedicated full page instead of a modal
+  if (isInwardModalOpen) {
+    return (
+      <NewPatientInwardPage
+        formData={formData}
+        setFormData={setFormData}
+        onSubmit={handleRegister}
+        onCancel={() => {
+          setIsInwardModalOpen(false);
+          setEditingPatient(null);
+        }}
+        mode={editingPatient ? 'edit' : 'create'}
+        editingMrn={editingPatient?.mrn}
+      />
+    );
+  }
+
+  const selectClass =
+    'px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors';
+
   return (
     <div className="space-y-6">
-      {/* Module Title Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+      {/* Page Header Card */}
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-            <Users className="w-5 h-5 text-sky-600" />
-            All Patients &amp; Electronic Health Records (EHR / EMR)
+          <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white">
+            All Patients &amp; EHR / EMR
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Indian Medical Record System: ABHA/MRN records, PMJAY/TPA insurance coverage, vitals &amp; allergies.
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Complete patient registry with demographics, contact details, address, photo, and clinical records.
           </p>
         </div>
 
-        <MuiButton
-          variant="contained"
+        <button
+          type="button"
           onClick={handleOpenInwardModal}
-          sx={{
-            bgcolor: '#0284c7',
-            '&:hover': { bgcolor: '#0369a1' },
-            textTransform: 'none',
-            fontWeight: 700,
-            fontSize: '0.8125rem',
-            borderRadius: '0.75rem',
-            py: 1,
-            px: 2.5,
-            boxShadow: '0 2px 4px rgba(2, 132, 199, 0.25)',
-          }}
-          startIcon={<UserPlus className="w-4 h-4" />}
+          className="self-start sm:self-auto flex items-center gap-2 px-4 py-2 text-sm font-medium rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white hover:opacity-90 transition-opacity"
         >
+          <UserPlus className="w-4 h-4" />
           New Patient Inward
-        </MuiButton>
+        </button>
       </div>
 
+      {/* Summary Stats Grid (Reference StatsGrid style) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Total Patients"
+          value={patients.length}
+          subtitle="registered in EMR"
+          icon={Users}
+          color="blue"
+        />
+        <StatCard
+          title="Admitted (IPD)"
+          value={admittedCount}
+          subtitle="currently assigned beds"
+          icon={BedDouble}
+          color="rose"
+        />
+        <StatCard
+          title="Outpatients (OPD)"
+          value={opdCount}
+          subtitle="ambulatory records"
+          icon={UserCheck}
+          color="emerald"
+        />
+        <StatCard
+          title="Added Today"
+          value={registeredTodayCount}
+          subtitle={todayStr}
+          icon={Calendar}
+          color="purple"
+        />
+      </div>
+
+      {/* Recently Saved Confirmation Banner */}
       {recentlySavedPatient && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-2.5">
-            <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="font-bold text-sm text-emerald-950">
+        <div className="bg-white dark:bg-zinc-950 border border-emerald-200 dark:border-emerald-900/80 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            {recentlySavedPatient.patient.photoUrl ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewPhoto({
+                    url: recentlySavedPatient.patient.photoUrl || '',
+                    title: `${recentlySavedPatient.patient.firstName} ${recentlySavedPatient.patient.lastName}`.trim(),
+                    subtitle: recentlySavedPatient.patient.mrn,
+                  })
+                }
+                title="Click to preview photo"
+                className="shrink-0 rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-700 hover:ring-2 hover:ring-blue-500 transition-all cursor-zoom-in"
+              >
+                <img
+                  src={recentlySavedPatient.patient.photoUrl}
+                  alt={`${recentlySavedPatient.patient.firstName} ${recentlySavedPatient.patient.lastName}`}
+                  className="w-11 h-11 object-cover"
+                />
+              </button>
+            ) : (
+              <div className="w-10 h-10 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <CheckCircle className="w-5 h-5" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-zinc-900 dark:text-white">
                 {recentlySavedPatient.action === 'created'
-                  ? 'New Patient Inward Completed'
-                  : 'Patient Record Updated'}{' '}
+                  ? 'New Patient Inward Saved'
+                  : 'Patient Details Updated'}{' '}
                 — {recentlySavedPatient.patient.firstName} {recentlySavedPatient.patient.lastName}
               </p>
-              <p className="text-xs text-emerald-800 mt-0.5">
-                Hospital MRN: <span className="font-mono font-bold">{recentlySavedPatient.patient.mrn}</span> · Added to All Patients list below.
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-mono font-medium text-zinc-700 dark:text-zinc-300">
+                  {recentlySavedPatient.patient.mrn}
+                </span>
+                <span>· {recentlySavedPatient.patient.gender}</span>
+                {recentlySavedPatient.patient.age > 0 && (
+                  <span>· {recentlySavedPatient.patient.age} yrs</span>
+                )}
+                {recentlySavedPatient.patient.maritalStatus && (
+                  <span>· {recentlySavedPatient.patient.maritalStatus}</span>
+                )}
+                <span>· {recentlySavedPatient.patient.phone}</span>
+                {recentlySavedPatient.patient.bloodGroup && (
+                  <span>· {recentlySavedPatient.patient.bloodGroup}</span>
+                )}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <MuiButton
-              size="small"
-              variant="contained"
+            <button
+              type="button"
               onClick={() => {
                 setTokenPatientTarget(recentlySavedPatient.patient);
                 setIssueDoctorId(doctors[0]?.id || '');
               }}
-              sx={{
-                bgcolor: '#059669',
-                '&:hover': { bgcolor: '#047857' },
-                textTransform: 'none',
-                fontWeight: 700,
-                fontSize: '0.75rem',
-                borderRadius: '0.5rem',
-              }}
-              startIcon={<Ticket className="w-3.5 h-3.5" />}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white hover:opacity-90 transition-opacity"
             >
+              <Ticket className="w-3.5 h-3.5" />
               Issue OPD Token
-            </MuiButton>
-            <MuiButton
-              size="small"
-              variant="outlined"
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveEmrPatient(recentlySavedPatient.patient)}
-              sx={{
-                color: '#0284c7',
-                borderColor: '#7dd3fc',
-                bgcolor: '#ffffff',
-                '&:hover': { bgcolor: '#f0f9ff' },
-                textTransform: 'none',
-                fontWeight: 700,
-                fontSize: '0.75rem',
-                borderRadius: '0.5rem',
-              }}
-              startIcon={<Eye className="w-3.5 h-3.5" />}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
             >
+              <Eye className="w-3.5 h-3.5" />
               View EMR
-            </MuiButton>
+            </button>
             <button
               type="button"
               onClick={() => setRecentlySavedPatient(null)}
-              className="text-emerald-600 hover:text-emerald-900 text-xs font-semibold px-2 py-1"
+              aria-label="Dismiss banner"
+              className="p-1.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
             >
-              Dismiss
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
+      {/* Token Feedback Toast */}
       {tokenFeedback && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-bold flex items-center justify-between">
+        <div className="p-3.5 bg-white dark:bg-zinc-950 border border-emerald-200 dark:border-emerald-900 rounded-md text-xs text-emerald-700 dark:text-emerald-400 font-medium flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <CheckCircle className="w-4 h-4 text-emerald-600" />
+            <CheckCircle className="w-4 h-4 shrink-0" />
             <span>{tokenFeedback}</span>
           </div>
-          <button onClick={() => setTokenFeedback(null)} className="text-emerald-500 hover:text-emerald-800 text-xs">
+          <button
+            type="button"
+            onClick={() => setTokenFeedback(null)}
+            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+          >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col lg:flex-row items-center gap-4 justify-between">
-        <div className="relative w-full lg:w-96">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      {/* Search & Filter Toolbar Card */}
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative w-full lg:max-w-sm">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search by Patient Name, MRN (e.g. MRN-2026-1001), or Phone..."
+            placeholder="Search name, MRN, phone, emergency, address..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+            className="w-full pl-9 pr-4 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto">
-          <span className="text-xs font-semibold text-slate-500 mr-1">Blood Group:</span>
-          {['all', 'A+', 'B+', 'O+', 'AB+', 'A-', 'B-', 'O-', 'AB-'].map((bg) => (
-            <MuiChip
-              key={bg}
-              label={bg === 'all' ? 'All' : bg}
-              clickable
-              color={selectedBloodGroup === bg ? 'primary' : 'default'}
-              variant={selectedBloodGroup === bg ? 'filled' : 'outlined'}
-              size="small"
-              onClick={() => setSelectedBloodGroup(bg)}
-              sx={{
-                fontWeight: 600,
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-                ...(selectedBloodGroup === bg
-                  ? { bgcolor: '#0284c7', color: '#fff' }
-                  : { bgcolor: '#f8fafc', color: '#475569' }),
-              }}
-            />
-          ))}
-          <span className="text-xs text-slate-400 pl-2">
-            ({filteredPatients.length})
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchableSelect
+            value={selectedGender}
+            onChange={setSelectedGender}
+            ariaLabel="Filter by gender"
+            searchPlaceholder="Search gender..."
+            className="w-36"
+            buttonClassName="py-1.5 px-3 text-xs"
+            options={[
+              { value: 'all', label: 'All Genders' },
+              { value: 'Male', label: 'Male' },
+              { value: 'Female', label: 'Female' },
+              { value: 'Other', label: 'Other' },
+            ]}
+          />
+
+          <SearchableSelect
+            value={selectedMaritalStatus}
+            onChange={setSelectedMaritalStatus}
+            ariaLabel="Filter by marital status"
+            searchPlaceholder="Search status..."
+            className="w-44"
+            buttonClassName="py-1.5 px-3 text-xs"
+            options={[
+              { value: 'all', label: 'All Marital Statuses' },
+              ...MARITAL_STATUSES.map((s) => ({ value: s, label: s })),
+            ]}
+          />
+
+          <SearchableSelect
+            value={selectedBloodGroup}
+            onChange={setSelectedBloodGroup}
+            ariaLabel="Filter by blood group"
+            searchPlaceholder="Search blood group..."
+            className="w-40"
+            buttonClassName="py-1.5 px-3 text-xs"
+            options={[
+              { value: 'all', label: 'All Blood Groups' },
+              ...BLOOD_GROUPS.map((bg) => ({ value: bg, label: bg })),
+            ]}
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="px-2.5 py-2 text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white flex items-center gap-1 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              Clear
+            </button>
+          )}
+
+          <span className="text-xs px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+            {filteredPatients.length} record{filteredPatients.length === 1 ? '' : 's'}
           </span>
         </div>
       </div>
 
-      {/* Patients Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs min-w-[760px]">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
+      {/* Crisp Flat Patients Table Showing All Saved Form Details */}
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+        <div className="overflow-auto max-h-[calc(100vh-340px)] min-h-[320px]">
+          <table className="w-full text-left text-xs min-w-[980px]">
+            <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
               <tr>
-                <th className="py-3.5 px-4">MRN & Patient Name</th>
-                <th className="py-3.5 px-4">Gender / Age</th>
-                <th className="py-3.5 px-4">Blood Group</th>
-                <th className="py-3.5 px-4">Contact (+91)</th>
-                <th className="py-3.5 px-4">TPA / PMJAY Scheme</th>
-                <th className="py-3.5 px-4">Allergies</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
+                <th className="py-3 px-4 w-16 text-center">S.No</th>
+                <th className="py-3 px-4">Patient &amp; MRN</th>
+                <th className="py-3 px-4">Demographics</th>
+                <th className="py-3 px-4">Marital Status</th>
+                <th className="py-3 px-4">Blood Group</th>
+                <th className="py-3 px-4">Phone Number</th>
+                <th className="py-3 px-4">Address</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredPatients.map((patient) => {
-                const isAdmitted = beds.some((b) => b.currentPatientId === patient.id);
-                const isRecent = recentlySavedPatient?.patient.id === patient.id;
+            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {filteredPatients.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-14 px-4 text-center">
+                    <div className="w-12 h-12 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mx-auto mb-3">
+                      <Users className="w-6 h-6 text-zinc-400" />
+                    </div>
+                    <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                      No matching patients found
+                    </p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                      {hasActiveFilters
+                        ? 'Try clearing your search or filters.'
+                        : 'Click "New Patient Inward" to register the first patient.'}
+                    </p>
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        className="mt-3 px-3.5 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredPatients.map((patient, index) => {
+                  const isAdmitted = beds.some((b) => b.currentPatientId === patient.id);
+                  const isRecent = recentlySavedPatient?.patient.id === patient.id;
+                  const fullName = [patient.firstName, patient.lastName].filter(Boolean).join(' ');
 
-                return (
-                  <tr
-                    key={patient.id}
-                    className={
-                      isRecent
-                        ? 'bg-emerald-50/60 hover:bg-emerald-50 transition-colors'
-                        : 'hover:bg-slate-50/80 transition-colors'
-                    }
-                  >
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-sky-100 text-sky-700 font-bold flex items-center justify-center shrink-0">
-                          {patient.firstName?.[0] || ''}
-                          {patient.lastName?.[0] || ''}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold text-slate-800 text-sm">
-                              {patient.firstName} {patient.lastName}
-                            </span>
-                            {isRecent && (
-                              <Badge variant="success" size="sm">
-                                {recentlySavedPatient.action === 'created' ? 'Just Inwarded' : 'Updated'}
-                              </Badge>
-                            )}
-                            {isAdmitted && (
-                              <Badge variant="danger" size="sm">
-                                Admitted
-                              </Badge>
-                            )}
-                          </div>
-                          <span className="font-mono text-[10px] text-slate-500 font-semibold">
-                            {patient.mrn}
-                          </span>
-                        </div>
-                      </div>
-                    </td>
+                  return (
+                    <tr
+                      key={patient.id}
+                      className={
+                        isRecent
+                          ? 'bg-emerald-50/40 dark:bg-emerald-950/20 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30 transition-colors'
+                          : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors'
+                      }
+                    >
+                      {/* S.No */}
+                      <td className="py-3.5 px-4 text-center font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {index + 1}
+                      </td>
 
-                    <td className="py-3.5 px-4 text-slate-600">
-                      <span>{patient.gender}</span>
-                      {patient.dob && patient.age > 0 && (
-                        <>
-                          , <span className="font-medium">{patient.age} yrs</span>
-                        </>
-                      )}
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      <Badge variant="purple" size="sm">
-                        {patient.bloodGroup}
-                      </Badge>
-                    </td>
-
-                    <td className="py-3.5 px-4 text-slate-600">
-                      <span className="font-medium">{patient.phone}</span>
-                      <p className="text-[10px] text-slate-400">{patient.email}</p>
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      {patient.insuranceProvider ? (
-                        <>
-                          <span className="font-medium text-slate-700">{patient.insuranceProvider}</span>
-                          {patient.insurancePolicyNumber && (
-                            <p className="text-[10px] font-mono text-slate-400">
-                              {patient.insurancePolicyNumber}
-                            </p>
-                          )}
-                        </>
-                      ) : (
-                        <span className="text-slate-400 text-[11px] italic">Not Specified</span>
-                      )}
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      {patient.allergies.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {patient.allergies.map((alg, idx) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                      {/* Photo + Name + MRN */}
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-3">
+                          {patient.photoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewPhoto({
+                                  url: patient.photoUrl || '',
+                                  title: fullName,
+                                  subtitle: patient.mrn,
+                                })
+                              }
+                              title="Click to preview photo"
+                              className="shrink-0 rounded-full overflow-hidden border border-zinc-200 dark:border-zinc-700 hover:ring-2 hover:ring-blue-500 transition-all cursor-zoom-in"
                             >
-                              {alg}
+                              <img
+                                src={patient.photoUrl}
+                                alt={fullName}
+                                className="w-9 h-9 object-cover"
+                              />
+                            </button>
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium text-xs flex items-center justify-center shrink-0">
+                              {patient.firstName?.[0] || ''}
+                              {patient.lastName?.[0] || ''}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-medium text-zinc-900 dark:text-white text-sm">
+                                {fullName}
+                              </span>
+                              {isRecent && (
+                                <Badge variant="success" size="sm">
+                                  {recentlySavedPatient.action === 'created' ? 'New' : 'Updated'}
+                                </Badge>
+                              )}
+                              {isAdmitted && (
+                                <Badge variant="danger" size="sm">
+                                  Admitted
+                                </Badge>
+                              )}
+                            </div>
+                            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                              {patient.mrn}
                             </span>
-                          ))}
+                          </div>
                         </div>
-                      ) : (
-                        <span className="text-slate-400 text-[11px] italic">NKDA (None)</span>
-                      )}
-                    </td>
+                      </td>
 
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <MuiTooltip title="Inward Daily OPD Token for Consultation Queue" arrow>
-                          <MuiButton
-                            size="small"
-                            variant="outlined"
+                      {/* Gender / Age / DOB */}
+                      <td className="py-3.5 px-4">
+                        <p className="font-medium text-zinc-800 dark:text-zinc-200">
+                          {patient.gender}
+                          {patient.age > 0 ? ` · ${patient.age} yrs` : ''}
+                        </p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                          {patient.dob ? `DOB: ${formatDate(patient.dob)}` : 'DOB: —'}
+                        </p>
+                      </td>
+
+                      {/* Marital Status */}
+                      <td className="py-3.5 px-4">
+                        {patient.maritalStatus ? (
+                          <Badge variant="neutral" size="sm">
+                            {patient.maritalStatus}
+                          </Badge>
+                        ) : (
+                          <span className="text-zinc-400 dark:text-zinc-500">—</span>
+                        )}
+                      </td>
+
+                      {/* Blood Group */}
+                      <td className="py-3.5 px-4">
+                        {patient.bloodGroup ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-400 font-medium text-[11px]">
+                            <Droplets className="w-3 h-3" />
+                            {patient.bloodGroup}
+                          </span>
+                        ) : (
+                          <span className="text-zinc-400 dark:text-zinc-500">—</span>
+                        )}
+                      </td>
+
+                      {/* Phone Number */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <p className="font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 tabular-nums">
+                          <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
+                          {patient.phone}
+                        </p>
+                      </td>
+
+                      {/* Address */}
+                      <td className="py-3.5 px-4 max-w-[240px]">
+                        {patient.address ? (
+                          <p
+                            title={patient.address}
+                            className="text-zinc-600 dark:text-zinc-300 line-clamp-2 flex items-start gap-1.5"
+                          >
+                            <MapPin className="w-3 h-3 text-zinc-400 shrink-0 mt-0.5" />
+                            <span>{patient.address}</span>
+                          </p>
+                        ) : (
+                          <span className="text-zinc-400 dark:text-zinc-500">—</span>
+                        )}
+                      </td>
+
+                      {/* Row Actions */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
                             onClick={() => {
                               setTokenPatientTarget(patient);
                               setIssueDoctorId(doctors[0]?.id || '');
                             }}
-                            sx={{
-                              color: '#059669',
-                              borderColor: '#a7f3d0',
-                              bgcolor: '#ecfdf5',
-                              '&:hover': { bgcolor: '#d1fae5', borderColor: '#6ee7b7' },
-                              textTransform: 'none',
-                              fontWeight: 700,
-                              fontSize: '0.75rem',
-                              borderRadius: '0.5rem',
-                              py: 0.5,
-                              px: 1.5,
-                            }}
-                            startIcon={<Ticket className="w-3.5 h-3.5" />}
+                            title="Issue Daily OPD Token"
+                            className="px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
                           >
-                            Issue Token
-                          </MuiButton>
-                        </MuiTooltip>
+                            <Ticket className="w-3.5 h-3.5" />
+                            Token
+                          </button>
 
-                        <MuiTooltip title="Edit / Update Patient Details" arrow>
-                          <MuiButton
-                            size="small"
-                            variant="outlined"
+                          <button
+                            type="button"
                             onClick={() => handleOpenEditModal(patient)}
-                            sx={{
-                              color: '#475569',
-                              borderColor: '#cbd5e1',
-                              bgcolor: '#f8fafc',
-                              '&:hover': { bgcolor: '#f1f5f9', borderColor: '#94a3b8' },
-                              textTransform: 'none',
-                              fontWeight: 700,
-                              fontSize: '0.75rem',
-                              borderRadius: '0.5rem',
-                              py: 0.5,
-                              px: 1.5,
-                            }}
-                            startIcon={<Pencil className="w-3.5 h-3.5" />}
+                            title="Edit Patient Details"
+                            className="px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
                           >
+                            <Pencil className="w-3.5 h-3.5" />
                             Edit
-                          </MuiButton>
-                        </MuiTooltip>
-
-                        <MuiTooltip title="Open Electronic Medical Record (EMR) & Clinical History" arrow>
-                          <MuiButton
-                            size="small"
-                            variant="outlined"
-                            onClick={() => setActiveEmrPatient(patient)}
-                            sx={{
-                              color: '#0284c7',
-                              borderColor: '#bae6fd',
-                              bgcolor: '#f0f9ff',
-                              '&:hover': { bgcolor: '#e0f2fe', borderColor: '#7dd3fc' },
-                              textTransform: 'none',
-                              fontWeight: 700,
-                              fontSize: '0.75rem',
-                              borderRadius: '0.5rem',
-                              py: 0.5,
-                              px: 1.5,
-                            }}
-                            startIcon={<Eye className="w-3.5 h-3.5" />}
-                          >
-                            View EMR
-                          </MuiButton>
-                        </MuiTooltip>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* New Patient Inward / Update Modal */}
-      <NewPatientInwardModal
-        isOpen={isInwardModalOpen}
-        onClose={() => {
-          setIsInwardModalOpen(false);
-          setEditingPatient(null);
-        }}
-        formData={formData}
-        setFormData={setFormData}
-        onSubmit={handleRegister}
-        mode={editingPatient ? 'edit' : 'create'}
-        editingMrn={editingPatient?.mrn}
-      />
-
-      {/* Comprehensive Patient EMR Record Modal */}
+      {/* Comprehensive Patient EMR Record Modal (Showing ALL Saved Form Details) */}
       {activeEmrPatient && (
         <Modal
           isOpen={Boolean(activeEmrPatient)}
           onClose={() => setActiveEmrPatient(null)}
-          title={`Electronic Medical Record (EMR): ${activeEmrPatient.firstName} ${activeEmrPatient.lastName}`}
-          subtitle={`Hospital MRN: ${activeEmrPatient.mrn} | Registered on ${formatDate(activeEmrPatient.registeredDate)}`}
+          title={`${activeEmrPatient.firstName} ${activeEmrPatient.lastName}`.trim()}
+          subtitle={`MRN: ${activeEmrPatient.mrn} · Registered on ${formatDate(activeEmrPatient.registeredDate)}`}
           maxWidth="3xl"
         >
           <div className="space-y-6 text-xs">
-            {/* Top Patient Profile Header Card */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Demographics</p>
-                <p className="font-bold text-slate-800 text-sm mt-0.5">
-                  {activeEmrPatient.gender}
-                  {activeEmrPatient.dob && activeEmrPatient.age > 0 ? `, ${activeEmrPatient.age} yrs` : ''}
-                </p>
-                {activeEmrPatient.dob && (
-                  <p className="text-slate-500 text-[11px]">DOB: {formatDate(activeEmrPatient.dob)}</p>
-                )}
-              </div>
-
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Blood Group</p>
-                <p className="font-bold text-rose-700 text-sm mt-0.5">{activeEmrPatient.bloodGroup}</p>
-                <p className="text-slate-500 text-[11px]">Rh Factor Verified</p>
-              </div>
-
-              <div>
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Inpatient Status</p>
-                {patientBed ? (
-                  <div>
-                    <span className="font-bold text-rose-600 text-xs">Bed {patientBed.bedNumber}</span>
-                    <p className="text-slate-500 text-[10px]">{patientBed.wardName}</p>
-                  </div>
-                ) : (
-                  <span className="font-semibold text-emerald-600">Outpatient (OPD)</span>
-                )}
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] text-slate-400 uppercase font-bold">TPA / Insurance</p>
+            {/* Top Profile Card with Photo & Quick Edit */}
+            <div className="p-4 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                {activeEmrPatient.photoUrl ? (
                   <button
                     type="button"
-                    onClick={() => handleOpenEditModal(activeEmrPatient)}
-                    className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-600 hover:text-sky-800"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: activeEmrPatient.photoUrl || '',
+                        title: `${activeEmrPatient.firstName} ${activeEmrPatient.lastName}`.trim(),
+                        subtitle: activeEmrPatient.mrn,
+                      })
+                    }
+                    title="Click to preview photo"
+                    className="shrink-0 rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-700 hover:ring-2 hover:ring-blue-500 transition-all cursor-zoom-in"
                   >
-                    <Pencil className="w-3 h-3" />
-                    Update
+                    <img
+                      src={activeEmrPatient.photoUrl}
+                      alt={`${activeEmrPatient.firstName} ${activeEmrPatient.lastName}`}
+                      className="w-16 h-16 object-cover"
+                    />
                   </button>
-                </div>
-                <p className="font-bold text-slate-800 text-xs mt-0.5">
-                  {activeEmrPatient.insuranceProvider || 'Not Specified'}
-                </p>
-                {activeEmrPatient.insurancePolicyNumber && (
-                  <p className="text-[10px] font-mono text-slate-500">
-                    {activeEmrPatient.insurancePolicyNumber}
-                  </p>
+                ) : (
+                  <div className="w-16 h-16 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold text-lg flex items-center justify-center shrink-0">
+                    {activeEmrPatient.firstName?.[0] || ''}
+                    {activeEmrPatient.lastName?.[0] || ''}
+                  </div>
                 )}
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-semibold text-zinc-900 dark:text-white truncate">
+                      {activeEmrPatient.firstName} {activeEmrPatient.lastName}
+                    </h3>
+                    {activeEmrPatient.bloodGroup && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-400 font-medium text-[11px]">
+                        <Droplets className="w-3 h-3" />
+                        {activeEmrPatient.bloodGroup}
+                      </span>
+                    )}
+                    {patientBed ? (
+                      <Badge variant="danger" size="sm">
+                        Bed {patientBed.bedNumber}
+                      </Badge>
+                    ) : (
+                      <Badge variant="success" size="sm">
+                        OPD
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 font-mono mt-0.5">
+                    {activeEmrPatient.mrn}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleOpenEditModal(activeEmrPatient)}
+                className="self-start sm:self-auto px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit Details
+              </button>
+            </div>
+
+            {/* All Saved Form Details Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                { label: 'Gender', value: activeEmrPatient.gender || '—' },
+                {
+                  label: 'Age',
+                  value: activeEmrPatient.age > 0 ? `${activeEmrPatient.age} yrs` : '—',
+                },
+                {
+                  label: 'Date of Birth',
+                  value: activeEmrPatient.dob ? formatDate(activeEmrPatient.dob) : '—',
+                },
+                { label: 'Marital Status', value: activeEmrPatient.maritalStatus || '—' },
+                { label: 'Phone Number', value: activeEmrPatient.phone || '—' },
+                {
+                  label: 'Emergency Contact',
+                  value: activeEmrPatient.emergencyContactPhone || '—',
+                },
+                { label: 'Blood Group', value: activeEmrPatient.bloodGroup || '—' },
+                {
+                  label: 'TPA / Insurance',
+                  value: activeEmrPatient.insuranceProvider || 'Not Specified',
+                },
+              ].map((field) => (
+                <div
+                  key={field.label}
+                  className="p-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950"
+                >
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    {field.label}
+                  </p>
+                  <p className="font-medium text-zinc-900 dark:text-zinc-100 mt-1 break-words tabular-nums">
+                    {field.value}
+                  </p>
+                </div>
+              ))}
+
+              <div className="col-span-2 sm:col-span-4 p-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                  <MapPin className="w-3 h-3" />
+                  Residential Address
+                </p>
+                <p className="font-medium text-zinc-900 dark:text-zinc-100 mt-1">
+                  {activeEmrPatient.address || '—'}
+                </p>
               </div>
             </div>
 
             {/* Allergies Alert */}
             {activeEmrPatient.allergies.length > 0 && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2 text-rose-800">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md flex items-center gap-2 text-rose-800 dark:text-rose-300">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
                 <div>
-                  <span className="font-bold">Medical Alert - Documented Allergies: </span>
-                  <span className="font-semibold">{activeEmrPatient.allergies.join(', ')}</span>
+                  <span className="font-semibold">Documented Allergies: </span>
+                  <span>{activeEmrPatient.allergies.join(', ')}</span>
                 </div>
               </div>
             )}
 
             {/* Prescriptions History */}
             <div>
-              <h3 className="font-bold text-slate-800 mb-2 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-teal-600" />
+              <h3 className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mb-2 flex items-center gap-2">
+                <FileText className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
                 Active Clinical Prescriptions ({patientPrescriptions.length})
               </h3>
               {patientPrescriptions.length > 0 ? (
@@ -694,25 +921,29 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                   {patientPrescriptions.map((rx) => (
                     <div
                       key={rx.id}
-                      className="p-3 bg-white border border-slate-200 rounded-xl space-y-2 shadow-xs"
+                      className="p-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md space-y-2"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <div>
-                          <span className="font-bold text-slate-800">{rx.diagnosis}</span>
-                          <span className="text-slate-400 text-[11px] ml-2">by {rx.doctorName}</span>
+                          <span className="font-medium text-zinc-900 dark:text-white">
+                            {rx.diagnosis}
+                          </span>
+                          <span className="text-zinc-500 dark:text-zinc-400 text-[11px] ml-2">
+                            by {rx.doctorName}
+                          </span>
                         </div>
                         <Badge variant={rx.isDispensed ? 'success' : 'warning'} size="sm">
                           {rx.isDispensed ? 'Dispensed' : 'Pending Pharmacy'}
                         </Badge>
                       </div>
 
-                      <div className="bg-slate-50 p-2.5 rounded-lg space-y-1">
+                      <div className="bg-zinc-50 dark:bg-zinc-900 p-2.5 rounded space-y-1">
                         {rx.items.map((item, idx) => (
                           <div key={idx} className="flex items-center justify-between text-[11px]">
-                            <span className="font-medium text-slate-700">
+                            <span className="font-medium text-zinc-700 dark:text-zinc-200">
                               • {item.medicineName} ({item.dosage})
                             </span>
-                            <span className="text-slate-500">
+                            <span className="text-zinc-500 dark:text-zinc-400">
                               {item.frequency} for {item.durationDays} days (Qty: {item.quantity})
                             </span>
                           </div>
@@ -722,7 +953,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                   ))}
                 </div>
               ) : (
-                <p className="text-slate-400 italic bg-slate-50 p-3 rounded-lg">
+                <p className="text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-3 rounded-md">
                   No active prescriptions logged for this patient.
                 </p>
               )}
@@ -730,31 +961,33 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
 
             {/* Diagnostic Lab Tests */}
             <div>
-              <h3 className="font-bold text-slate-800 mb-2 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-sky-600" />
-                Laboratory & Diagnostic Investigations ({patientLabOrders.length})
+              <h3 className="text-sm font-medium text-zinc-800 dark:text-zinc-200 mb-2 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                Laboratory &amp; Diagnostic Investigations ({patientLabOrders.length})
               </h3>
               {patientLabOrders.length > 0 ? (
                 <div className="space-y-2">
                   {patientLabOrders.map((ord) => (
                     <div
                       key={ord.id}
-                      className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between shadow-xs"
+                      className="p-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md flex items-center justify-between gap-2"
                     >
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-800">{ord.testName}</span>
+                          <span className="font-medium text-zinc-900 dark:text-white">
+                            {ord.testName}
+                          </span>
                           {ord.isAbnormal && (
                             <Badge variant="danger" size="sm">
                               Abnormal High
                             </Badge>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                           Sample: {ord.specimenType} | Ordered on {formatDate(ord.orderDate)}
                         </p>
                         {ord.resultValue && (
-                          <p className="text-xs font-bold text-sky-800 mt-1">
+                          <p className="text-xs font-medium text-blue-600 dark:text-blue-400 mt-1">
                             Result: {ord.resultValue} {ord.unit} (Ref: {ord.normalRange})
                           </p>
                         )}
@@ -774,7 +1007,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                   ))}
                 </div>
               ) : (
-                <p className="text-slate-400 italic bg-slate-50 p-3 rounded-lg">
+                <p className="text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-3 rounded-md">
                   No diagnostic lab orders logged for this patient.
                 </p>
               )}
@@ -786,71 +1019,74 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       {/* Quick Issue OPD Token Modal */}
       {tokenPatientTarget && (
         <Modal
-          isOpen={!!tokenPatientTarget}
+          isOpen={Boolean(tokenPatientTarget)}
           onClose={() => setTokenPatientTarget(null)}
-          title={`Issue OPD Token - ${tokenPatientTarget.firstName} ${tokenPatientTarget.lastName}`}
-          subtitle={`MRN: ${tokenPatientTarget.mrn} • Phone: ${tokenPatientTarget.phone}`}
+          title={`Issue OPD Token — ${tokenPatientTarget.firstName} ${tokenPatientTarget.lastName}`}
+          subtitle={`MRN: ${tokenPatientTarget.mrn} · Phone: ${tokenPatientTarget.phone}`}
           maxWidth="md"
         >
-          <form onSubmit={handleIssueTokenSubmit} className="space-y-4 text-xs font-medium">
+          <form onSubmit={handleIssueTokenSubmit} className="space-y-4 text-sm">
             <div>
-              <label className="block text-slate-700 font-semibold mb-1">Select Consulting Doctor *</label>
-              <select
+              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                Select Consulting Doctor <span className="text-rose-500">*</span>
+              </label>
+              <SearchableSelect
                 value={issueDoctorId}
-                onChange={(e) => setIssueDoctorId(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-emerald-500"
-              >
-                {doctors.map((doc) => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.firstName.startsWith('Dr.') ? `${doc.firstName} ${doc.lastName}` : `Dr. ${doc.firstName} ${doc.lastName}`} ({doc.departmentName || doc.specialization})
-                  </option>
-                ))}
-              </select>
+                onChange={setIssueDoctorId}
+                placeholder="Select consulting doctor..."
+                searchPlaceholder="Search doctor or department..."
+                ariaLabel="Select Consulting Doctor"
+                options={doctors.map((doc) => ({
+                  value: doc.id,
+                  label: doc.firstName.startsWith('Dr.')
+                    ? `${doc.firstName} ${doc.lastName}`
+                    : `Dr. ${doc.firstName} ${doc.lastName}`,
+                  sublabel: doc.departmentName || doc.specialization,
+                }))}
+              />
             </div>
 
             <div>
-              <label className="block text-slate-700 font-semibold mb-1">Reason for OPD Visit / Symptoms</label>
+              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                Reason for OPD Visit / Symptoms
+              </label>
               <input
                 type="text"
                 required
                 value={issueReason}
                 onChange={(e) => setIssueReason(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-              <MuiButton
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+              <button
                 type="button"
-                variant="outlined"
                 onClick={() => setTokenPatientTarget(null)}
-                sx={{
-                  textTransform: 'none',
-                  borderColor: '#cbd5e1',
-                  color: '#475569',
-                  borderRadius: '0.75rem',
-                  fontWeight: 600,
-                }}
+                className="px-4 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
               >
                 Cancel
-              </MuiButton>
-              <MuiButton
+              </button>
+              <button
                 type="submit"
-                variant="contained"
-                sx={{
-                  textTransform: 'none',
-                  bgcolor: '#059669',
-                  '&:hover': { bgcolor: '#047857' },
-                  borderRadius: '0.75rem',
-                  fontWeight: 700,
-                }}
-                startIcon={<Ticket className="w-4 h-4" />}
+                className="px-4 py-2 text-sm font-medium rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
               >
-                Generate & Inward Token
-              </MuiButton>
+                <Ticket className="w-4 h-4" />
+                Generate &amp; Inward Token
+              </button>
             </div>
           </form>
         </Modal>
+      )}
+      {/* Patient DP Photo Lightbox Preview */}
+      {previewPhoto && (
+        <PhotoPreviewModal
+          isOpen={Boolean(previewPhoto)}
+          onClose={() => setPreviewPhoto(null)}
+          imageUrl={previewPhoto.url}
+          title={previewPhoto.title}
+          subtitle={previewPhoto.subtitle}
+        />
       )}
     </div>
   );

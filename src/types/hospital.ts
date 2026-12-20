@@ -180,10 +180,12 @@ export interface Patient {
   gender: 'Male' | 'Female' | 'Other';
   dob: string;
   age: number;
+  maritalStatus?: string;
   phone: string;
   email: string;
   address: string;
   bloodGroup: string;
+  photoUrl?: string;
   allergies: string[];
   emergencyContactName: string;
   emergencyContactPhone: string;
@@ -256,6 +258,8 @@ export interface TokenVitals {
   temp?: string;
   spo2?: number;
   weight?: string;
+  height?: string;
+  bmi?: string;
 }
 
 export interface OpdToken {

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Ticket,
   Search,
@@ -10,6 +10,7 @@ import {
   Volume2,
   Stethoscope,
   ArrowRight,
+  ArrowLeft,
   RotateCcw,
   AlertCircle,
   Calendar,
@@ -51,11 +52,23 @@ import {
 } from '../../types/hospital';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
+import { StatCard } from '../common/StatCard';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { generateMRN, formatDate, formatCurrency } from '../../lib/utils';
 
-type TokenTab = 'inward' | 'queue' | 'display_board';
+type TokenTab = 'list' | 'new_token' | 'display_board';
 
-export const OpdTokensView: React.FC = () => {
+interface OpdTokensViewProps {
+  onAddPatient?: () => void;
+  preselectedPatientId?: string | null;
+  onClearPreselectedPatient?: () => void;
+}
+
+export const OpdTokensView: React.FC<OpdTokensViewProps> = ({
+  onAddPatient,
+  preselectedPatientId,
+  onClearPreselectedPatient,
+}) => {
   const {
     opdTokens,
     inwardOpdToken,
@@ -75,8 +88,8 @@ export const OpdTokensView: React.FC = () => {
   const { currentUser } = useAuth();
   const { showNotification } = useNotification();
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<TokenTab>('inward');
+  // Active Page View (default: All Tokens list)
+  const [activeTab, setActiveTab] = useState<TokenTab>('list');
 
   // Search Patient for Inwarding
   const [patientSearchTerm, setPatientSearchTerm] = useState('');
@@ -99,6 +112,20 @@ export const OpdTokensView: React.FC = () => {
   // Fullscreen state for Display Board
   const [isFullscreen, setIsFullscreen] = useState(false);
   const displayBoardRef = useRef<HTMLDivElement>(null);
+  const patientSearchInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSelectPatient = (pat: Patient) => {
+    setSelectedPatient(pat);
+    setPatientSearchTerm('');
+  };
+
+  const handleChangePatient = () => {
+    setSelectedPatient(null);
+    setPatientSearchTerm('');
+    window.setTimeout(() => {
+      patientSearchInputRef.current?.focus();
+    }, 20);
+  };
 
   // Success / Feedback Notification
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -120,8 +147,35 @@ export const OpdTokensView: React.FC = () => {
     pulse: 74,
     temp: '98.6 F',
     spo2: 99,
-    weight: '65 kg',
+    weight: '65',
+    height: '',
   });
+  const [bpSystolic, setBpSystolic] = useState('120');
+  const [bpDiastolic, setBpDiastolic] = useState('80');
+
+  // Auto-calculated BMI from Height (cm) & Weight (kg)
+  const bmiResult = useMemo(() => {
+    const h = parseFloat(String(inwardVitals.height || '').replace(/[^0-9.]/g, ''));
+    const w = parseFloat(String(inwardVitals.weight || '').replace(/[^0-9.]/g, ''));
+    if (!h || !w || h <= 0 || w <= 0) return null;
+    const hm = h > 3 ? h / 100 : h; // Treat values > 3 as cm, otherwise meters
+    const value = w / (hm * hm);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const rounded = value.toFixed(1);
+    let label = 'Normal';
+    let variant: 'info' | 'success' | 'warning' | 'danger' = 'success';
+    if (value < 18.5) {
+      label = 'Underweight';
+      variant = 'info';
+    } else if (value >= 25 && value < 30) {
+      label = 'Overweight';
+      variant = 'warning';
+    } else if (value >= 30) {
+      label = 'Obese';
+      variant = 'danger';
+    }
+    return { value: rounded, label, variant };
+  }, [inwardVitals.height, inwardVitals.weight]);
 
   // Quick Register Patient Form State (when search patient not found)
   const [quickPatientForm, setQuickPatientForm] = useState({
@@ -181,6 +235,18 @@ export const OpdTokensView: React.FC = () => {
     );
   }, [patients, patientSearchTerm]);
 
+  // Auto-select newly registered patient when returning from New Patient Inward page
+  useEffect(() => {
+    if (!preselectedPatientId) return;
+    const found = patients.find((p) => p.id === preselectedPatientId);
+    if (found) {
+      setActiveTab('new_token');
+      setSelectedPatient(found);
+      setPatientSearchTerm('');
+      onClearPreselectedPatient?.();
+    }
+  }, [preselectedPatientId, patients, onClearPreselectedPatient]);
+
   // Today's Tokens
   const todayTokens = useMemo(() => {
     return opdTokens.filter((t) => t.date === todayStr);
@@ -234,6 +300,11 @@ export const OpdTokensView: React.FC = () => {
         : `Dr. ${assignedDoc.firstName} ${assignedDoc.lastName}`
       : 'Dr. Duty Medical Officer';
 
+    const bpFormatted =
+      bpSystolic.trim() || bpDiastolic.trim()
+        ? `${bpSystolic.trim() || '—'}/${bpDiastolic.trim() || '—'}`
+        : '';
+
     const newToken = inwardOpdToken({
       patientId: selectedPatient.id,
       patientName: `${selectedPatient.firstName} ${selectedPatient.lastName}`,
@@ -247,7 +318,13 @@ export const OpdTokensView: React.FC = () => {
       roomNumber: roomNumber || 'OPD Chamber 101',
       priority: tokenPriority,
       reason: visitReason,
-      vitals: inwardVitals,
+      vitals: {
+        ...inwardVitals,
+        bp: bpFormatted,
+        weight: inwardVitals.weight ? `${inwardVitals.weight.toString().replace(/\s*kg$/i, '').trim()} kg` : '',
+        height: inwardVitals.height ? `${inwardVitals.height.toString().replace(/\s*cm$/i, '').trim()} cm` : '',
+        bmi: bmiResult ? `${bmiResult.value} (${bmiResult.label})` : '',
+      },
       inwardedBy: `${currentUser.firstName} ${currentUser.lastName} (${currentUser.designation || 'Front Desk'})`,
     });
 
@@ -262,9 +339,10 @@ export const OpdTokensView: React.FC = () => {
     );
     setTimeout(() => setFeedbackMessage(null), 5000);
 
-    // Reset Search & Inward state
+    // Reset Search & Inward state and navigate back to All Tokens page
     setSelectedPatient(null);
     setPatientSearchTerm('');
+    setActiveTab('list');
   };
 
   // Quick Register and Inward (when search patient not found)
@@ -501,956 +579,295 @@ export const OpdTokensView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 text-slate-800 font-sans">
-      {/* Top Banner & Title Bar */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center text-white shadow-xs">
-              <Ticket className="w-5 h-5" />
-            </div>
+    <div className="space-y-6 font-sans">
+      {/* Page Header — switches cleanly between All Tokens list, New Token page, and TV Board */}
+      {activeTab === 'new_token' ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPatient(null);
+                setPatientSearchTerm('');
+                setActiveTab('list');
+              }}
+              aria-label="Back to All Tokens"
+              className="mt-0.5 p-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
             <div>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
-                Daily Outpatient (OPD) Patient Token System
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
-                  Daily Reset &bull; {todayStr}
-                </span>
+              <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white">
+                New OPD Token
               </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Search & Inward Existing Patients &bull; 1-Click Quick Register &bull; Doctor Token-Wise Live Queue Management &bull; TV Queue Board
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Search an existing patient or register a new patient to issue a token.
               </p>
             </div>
           </div>
-        </div>
 
-        {/* Material UI Interactive Tabs with Live Badges */}
-        <div className="bg-slate-100/80 p-1 rounded-2xl border border-slate-200">
-          <Tabs
-            value={activeTab}
-            onChange={(_, val) => setActiveTab(val)}
-            variant="scrollable"
-            scrollButtons="auto"
-            allowScrollButtonsMobile
-            textColor="primary"
-            indicatorColor="primary"
-            sx={{
-              minHeight: 40,
-              '& .MuiTabs-indicator': {
-                height: 3,
-                borderRadius: '3px 3px 0 0',
-                backgroundColor: '#0284c7',
-              },
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPatient(null);
+              setPatientSearchTerm('');
+              setActiveTab('list');
             }}
+            className="self-start sm:self-auto px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
           >
-            <Tab
-              value="inward"
-              icon={<UserPlus className="w-4 h-4" />}
-              iconPosition="start"
-              label="Search & Inward"
-              sx={{ fontWeight: 700, fontSize: '0.78rem', minHeight: 40, textTransform: 'none' }}
-            />
-            <Tab
-              value="queue"
-              icon={<Stethoscope className="w-4 h-4" />}
-              iconPosition="start"
-              label={
-                <div className="flex items-center gap-1.5">
-                  <span>Doctor Console</span>
-                  {waitingCount > 0 && (
-                    <span className="text-[10px] font-bold bg-sky-100 text-sky-800 px-1.5 py-0.2 rounded-full">
-                      {waitingCount}
-                    </span>
-                  )}
-                </div>
-              }
-              sx={{ fontWeight: 700, fontSize: '0.78rem', minHeight: 40, textTransform: 'none' }}
-            />
-            <Tab
-              value="display_board"
-              icon={<Building2 className="w-4 h-4" />}
-              iconPosition="start"
-              label="Waiting TV Board"
-              sx={{ fontWeight: 700, fontSize: '0.78rem', minHeight: 40, textTransform: 'none' }}
-            />
-          </Tabs>
+            Back to All Tokens
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white">
+                OPD Tokens
+              </h1>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 tabular-nums">
+                {todayStr}
+              </span>
+            </div>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+              All issued outpatient tokens, live status tracking, and token slip printing.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeTab === 'display_board' ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('list')}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                All Tokens
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('display_board')}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <Building2 className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                Waiting TV Board
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPatient(null);
+                setPatientSearchTerm('');
+                setActiveTab('new_token');
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded bg-gradient-to-br from-blue-500 to-blue-600 text-white hover:opacity-90 transition-opacity"
+            >
+              <PlusCircle className="w-4 h-4" />
+              New Token
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Alert / Feedback Banner */}
       {feedbackMessage && (
-        <div className="p-3.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 font-semibold flex items-center justify-between shadow-xs animate-in fade-in">
+        <div className="p-3.5 bg-white dark:bg-zinc-950 border border-blue-200 dark:border-blue-900 rounded-md text-xs text-blue-700 dark:text-blue-300 font-medium flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
+            <Sparkles className="w-4 h-4 text-blue-500 shrink-0" />
             <span>{feedbackMessage}</span>
           </div>
           <button
+            type="button"
             onClick={() => setFeedbackMessage(null)}
-            className="text-sky-500 hover:text-sky-800 font-bold ml-2"
+            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 ml-2"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Daily Queue KPI Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold uppercase text-slate-400">Total Tokens Today</span>
-          <p className="text-xl font-extrabold text-slate-900 mt-1">{todayTokens.length}</p>
-          <span className="text-[10px] text-slate-500">Inwarded on {todayStr}</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold uppercase text-amber-500">Waiting in Queue</span>
-          <p className="text-xl font-extrabold text-amber-600 mt-1">{waitingCount}</p>
-          <span className="text-[10px] text-slate-500">In waiting room</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold uppercase text-sky-500">In Consultation</span>
-          <p className="text-xl font-extrabold text-sky-600 mt-1">{inConsultCount}</p>
-          <span className="text-[10px] text-slate-500">Inside doctor cabin</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold uppercase text-emerald-500">Consulted & Done</span>
-          <p className="text-xl font-extrabold text-emerald-600 mt-1">{completedCount}</p>
-          <span className="text-[10px] text-slate-500">Rx / tests issued</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] font-bold uppercase text-rose-500">Skipped / Absent</span>
-          <p className="text-xl font-extrabold text-rose-600 mt-1">{skippedCount}</p>
-          <span className="text-[10px] text-slate-500">Can be recalled</span>
-        </div>
-      </div>
-
-      {/* ============================================================ */}
-      {/* TAB 1: SEARCH & INWARD TOKEN                                 */}
-      {/* ============================================================ */}
-      {activeTab === 'inward' && (
-        <div className="space-y-6">
-          {/* Patient Search Box */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900 mb-1 flex items-center gap-1.5">
-              <Search className="w-4 h-4 text-sky-600" />
-              Step 1: Search Patient by Phone Number, MRN/UHID, or Full Name
-            </h2>
-            <p className="text-xs text-slate-500 mb-3">
-              If patient is found in the hospital records, select and inward token. If not found, you can quick-register and issue a token instantly below.
-            </p>
-
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                autoFocus
-                placeholder="Type patient phone (e.g. 98451), MRN (e.g. MRN-2026-1001), or name (e.g. Rahul)..."
-                value={patientSearchTerm}
-                onChange={(e) => {
-                  setPatientSearchTerm(e.target.value);
-                  if (selectedPatient) setSelectedPatient(null);
-                }}
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-sky-500 focus:bg-white transition-all"
-              />
-              {patientSearchTerm && (
-                <button
-                  onClick={() => {
-                    setPatientSearchTerm('');
-                    setSelectedPatient(null);
-                  }}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {/* Search Results List (if search term entered) */}
-            {patientSearchTerm.trim() && (
-              <div className="mt-4 border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
-                {searchedPatients.length > 0 ? (
-                  <>
-                    <div className="p-2.5 bg-slate-50 text-[11px] font-bold text-slate-600 uppercase flex items-center justify-between">
-                      <span>Found {searchedPatients.length} Existing Patient(s)</span>
-                      <span className="text-sky-600">Click to Select Patient</span>
-                    </div>
-                    {searchedPatients.map((pat) => (
-                      <div
-                        key={pat.id}
-                        onClick={() => setSelectedPatient(pat)}
-                        className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer transition-colors ${
-                          selectedPatient?.id === pat.id
-                            ? 'bg-sky-50/80 border-l-4 border-l-sky-600'
-                            : 'hover:bg-slate-50 bg-white'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-xs uppercase">
-                            {pat.firstName[0]}
-                            {pat.lastName[0]}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-900 text-xs">
-                                {pat.firstName} {pat.lastName}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-mono">
-                                {pat.mrn}
-                              </span>
-                              <span className="text-[10px] font-semibold text-slate-500">
-                                {pat.gender}, {pat.age} yrs &bull; Blood: {pat.bloodGroup}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-3">
-                              <span className="flex items-center gap-1">
-                                <Phone className="w-3 h-3 text-slate-400" />
-                                {pat.phone}
-                              </span>
-                              <span>{pat.address}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedPatient(pat);
-                          }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
-                            selectedPatient?.id === pat.id
-                              ? 'bg-sky-600 text-white shadow-xs'
-                              : 'bg-slate-100 hover:bg-sky-100 text-slate-700 hover:text-sky-800'
-                          }`}
-                        >
-                          {selectedPatient?.id === pat.id ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              Selected
-                            </>
-                          ) : (
-                            'Select Patient'
-                          )}
-                        </button>
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  /* Patient Not Found Banner */
-                  <div className="p-4 bg-amber-50/80 text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
-                      <div>
-                        <span className="font-bold text-xs">
-                          No registered patient found matching &ldquo;{patientSearchTerm}&rdquo;
-                        </span>
-                        <p className="text-[11px] text-amber-700 mt-0.5">
-                          Use the Quick Registration form below to create this patient and issue their token in 1 click!
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Condition 1: Patient Found & Selected -> Inward Token Form */}
-          {selectedPatient && (
-            <div className="bg-white p-5 rounded-2xl border-2 border-sky-400 shadow-sm animate-in fade-in">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">
-                      Step 2: Inward OPD Token for {selectedPatient.firstName} {selectedPatient.lastName}
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      MRN: <strong className="text-slate-700 font-mono">{selectedPatient.mrn}</strong> &bull; Phone: {selectedPatient.phone} &bull; Age/Sex: {selectedPatient.age}y/{selectedPatient.gender}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setSelectedPatient(null)}
-                  className="text-xs text-slate-400 hover:text-slate-600"
-                >
-                  Change Patient
-                </button>
-              </div>
-
-              <form onSubmit={handleInwardExistingPatient} className="space-y-4 text-xs font-medium">
-                {/* Doctor & Room & Priority */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">
-                      Consulting Doctor & Speciality *
-                    </label>
-                    <select
-                      value={selectedDoctorId}
-                      onChange={(e) => {
-                        setSelectedDoctorId(e.target.value);
-                        const doc = doctors.find((d) => d.id === e.target.value);
-                        if (doc?.departmentName?.includes('Cardiology')) setRoomNumber('OPD Chamber 101');
-                        else if (doc?.departmentName?.includes('Emergency')) setRoomNumber('OPD Chamber 204');
-                        else setRoomNumber('OPD Chamber 302');
-                      }}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-sky-500"
-                    >
-                      {doctors.map((doc) => (
-                        <option key={doc.id} value={doc.id}>
-                          {doc.firstName.startsWith('Dr.') ? `${doc.firstName} ${doc.lastName}` : `Dr. ${doc.firstName} ${doc.lastName}`} ({doc.departmentName || doc.specialization})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">OPD Chamber / Room</label>
-                    <input
-                      type="text"
-                      required
-                      value={roomNumber}
-                      onChange={(e) => setRoomNumber(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-sky-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Queue Priority</label>
-                    <select
-                      value={tokenPriority}
-                      onChange={(e) => setTokenPriority(e.target.value as TokenPriority)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-sky-500"
-                    >
-                      <option value="normal">Normal Walk-in</option>
-                      <option value="senior_citizen">Senior Citizen / Geriatric (Fast-track)</option>
-                      <option value="emergency">Emergency / Acute Triage</option>
-                      <option value="follow_up">Follow-up / Report Review</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Reason for Visit */}
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">
-                    Chief Complaint / Reason for Visit
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={visitReason}
-                    onChange={(e) => setVisitReason(e.target.value)}
-                    placeholder="e.g. Fever for 3 days, chest heaviness, routine BP check..."
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-sky-500"
-                  />
-                </div>
-
-                {/* Preliminary Vitals Strip */}
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                  <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-2 flex items-center gap-1">
-                    <Activity className="w-3.5 h-3.5 text-sky-600" />
-                    Preliminary Reception Vitals (Optional)
-                  </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                    <div>
-                      <span className="block text-[10px] text-slate-500">Blood Pressure</span>
-                      <input
-                        type="text"
-                        placeholder="120/80"
-                        value={inwardVitals.bp}
-                        onChange={(e) => setInwardVitals({ ...inwardVitals, bp: e.target.value })}
-                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-slate-500">Pulse (BPM)</span>
-                      <input
-                        type="number"
-                        placeholder="72"
-                        value={inwardVitals.pulse}
-                        onChange={(e) => setInwardVitals({ ...inwardVitals, pulse: Number(e.target.value) })}
-                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-slate-500">Temperature</span>
-                      <input
-                        type="text"
-                        placeholder="98.6 F"
-                        value={inwardVitals.temp}
-                        onChange={(e) => setInwardVitals({ ...inwardVitals, temp: e.target.value })}
-                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-slate-500">SpO2 (%)</span>
-                      <input
-                        type="number"
-                        placeholder="99"
-                        value={inwardVitals.spo2}
-                        onChange={(e) => setInwardVitals({ ...inwardVitals, spo2: Number(e.target.value) })}
-                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-slate-500">Weight</span>
-                      <input
-                        type="text"
-                        placeholder="65 kg"
-                        value={inwardVitals.weight}
-                        onChange={(e) => setInwardVitals({ ...inwardVitals, weight: e.target.value })}
-                        className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-xs font-semibold"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="submit"
-                    className="px-6 py-2.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-xs flex items-center gap-2 transition-all"
-                  >
-                    <Ticket className="w-4 h-4" />
-                    Generate & Inward OPD Token
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* Condition 2: Patient Not Found (or no patient selected) -> Quick Create & Inward */}
-          {(!selectedPatient || (patientSearchTerm.trim() && searchedPatients.length === 0)) && (
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3 mb-4">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
-                  <UserPlus className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 text-sm">
-                    {patientSearchTerm.trim() && searchedPatients.length === 0
-                      ? 'Patient Not Found: Quick Register & Inward Token in 1 Step'
-                      : 'Or Quick Register New Patient & Issue Token'}
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Creates new patient record with automatic MRN and instantly assigns today's OPD token.
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleQuickRegisterAndInward} className="space-y-4 text-xs font-medium">
-                {/* Patient Details */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">First Name *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Ramesh"
-                      value={quickPatientForm.firstName}
-                      onChange={(e) => setQuickPatientForm({ ...quickPatientForm, firstName: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Last Name</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Kumar"
-                      value={quickPatientForm.lastName}
-                      onChange={(e) => setQuickPatientForm({ ...quickPatientForm, lastName: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Phone Number *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="+91 98765 43210"
-                      value={quickPatientForm.phone || (patientSearchTerm && /^\d+$/.test(patientSearchTerm) ? patientSearchTerm : '')}
-                      onChange={(e) => setQuickPatientForm({ ...quickPatientForm, phone: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Gender & Age</label>
-                    <div className="flex gap-2">
-                      <select
-                        value={quickPatientForm.gender}
-                        onChange={(e) => setQuickPatientForm({ ...quickPatientForm, gender: e.target.value as any })}
-                        className="w-1/2 px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                      >
-                        <option value="Male">Male</option>
-                        <option value="Female">Female</option>
-                        <option value="Other">Other</option>
-                      </select>
-                      <input
-                        type="number"
-                        min={1}
-                        max={120}
-                        placeholder="Age"
-                        value={quickPatientForm.age}
-                        onChange={(e) => setQuickPatientForm({ ...quickPatientForm, age: Number(e.target.value) })}
-                        className="w-1/2 px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-center"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Blood Group</label>
-                    <select
-                      value={quickPatientForm.bloodGroup}
-                      onChange={(e) => setQuickPatientForm({ ...quickPatientForm, bloodGroup: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                    >
-                      <option value="O+">O Positive (O+)</option>
-                      <option value="A+">A Positive (A+)</option>
-                      <option value="B+">B Positive (B+)</option>
-                      <option value="AB+">AB Positive (AB+)</option>
-                      <option value="O-">O Negative (O-)</option>
-                      <option value="A-">A Negative (A-)</option>
-                      <option value="B-">B Negative (B-)</option>
-                      <option value="AB-">AB Negative (AB-)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Residential Address / City</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Indiranagar, Bengaluru"
-                      value={quickPatientForm.address}
-                      onChange={(e) => setQuickPatientForm({ ...quickPatientForm, address: e.target.value })}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                    />
-                  </div>
-                </div>
-
-                {/* Token Parameters */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Assigned Doctor *</label>
-                    <select
-                      value={selectedDoctorId}
-                      onChange={(e) => setSelectedDoctorId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-emerald-500"
-                    >
-                      {doctors.map((doc) => (
-                        <option key={doc.id} value={doc.id}>
-                          {doc.firstName.startsWith('Dr.') ? `${doc.firstName} ${doc.lastName}` : `Dr. ${doc.firstName} ${doc.lastName}`} ({doc.departmentName || doc.specialization})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Chamber / Room</label>
-                    <input
-                      type="text"
-                      value={roomNumber}
-                      onChange={(e) => setRoomNumber(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Priority</label>
-                    <select
-                      value={tokenPriority}
-                      onChange={(e) => setTokenPriority(e.target.value as TokenPriority)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                    >
-                      <option value="normal">Normal Walk-in</option>
-                      <option value="senior_citizen">Senior Citizen / Geriatric</option>
-                      <option value="emergency">Emergency / Acute Triage</option>
-                      <option value="follow_up">Follow-up</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Reason for Visit</label>
-                  <input
-                    type="text"
-                    required
-                    value={visitReason}
-                    onChange={(e) => setVisitReason(e.target.value)}
-                    placeholder="Chief complaints or symptoms..."
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                  />
-                </div>
-
-                <div className="flex justify-end pt-2">
-                  <button
-                    type="submit"
-                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs flex items-center gap-2 transition-all"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    Register Patient & Issue OPD Token (1-Click)
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
+      {/* Summary KPI Strip (only on All Tokens page) */}
+      {activeTab === 'list' && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <StatCard
+            title="Total Tokens Today"
+            value={todayTokens.length}
+            subtitle={`inwarded on ${todayStr}`}
+            icon={Ticket}
+            color="blue"
+          />
+          <StatCard
+            title="Waiting in Queue"
+            value={waitingCount}
+            subtitle="in waiting room"
+            icon={Clock}
+            color="amber"
+          />
+          <StatCard
+            title="In Consultation"
+            value={inConsultCount}
+            subtitle="inside doctor cabin"
+            icon={Stethoscope}
+            color="purple"
+          />
+          <StatCard
+            title="Consulted & Done"
+            value={completedCount}
+            subtitle="Rx / tests issued"
+            icon={CheckCircle2}
+            color="emerald"
+          />
         </div>
       )}
 
       {/* ============================================================ */}
-      {/* TAB 2: DOCTOR TOKEN-WISE QUEUE & CONSOLE                     */}
+      {/* PAGE 1: ALL OPD TOKENS LIST (DEFAULT)                        */}
       {/* ============================================================ */}
-      {activeTab === 'queue' && (
-        <div className="space-y-6">
-          {/* Doctor Filter Toolbar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                <Stethoscope className="w-4 h-4 text-sky-600" />
-                Select Doctor:
-              </span>
-              <button
-                onClick={() => setSelectedDoctorFilter('all')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                  selectedDoctorFilter === 'all'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                All Doctors ({todayTokens.length})
-              </button>
-
-              {doctors.map((doc) => {
-                const docTokenCount = todayTokens.filter((t) => t.doctorId === doc.id).length;
-                const docWaitingCount = todayTokens.filter(
-                  (t) => t.doctorId === doc.id && t.status === 'waiting'
-                ).length;
-
-                return (
-                  <button
-                    key={doc.id}
-                    onClick={() => setSelectedDoctorFilter(doc.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                      selectedDoctorFilter === doc.id
-                        ? 'bg-sky-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    <span>{doc.firstName.startsWith('Dr.') ? `${doc.firstName} ${doc.lastName}` : `Dr. ${doc.firstName} ${doc.lastName}`}</span>
-                    {docWaitingCount > 0 && (
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                        selectedDoctorFilter === doc.id ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-800'
-                      }`}>
-                        {docWaitingCount} wait
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
+      {activeTab === 'list' && (
+        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Button
-                variant="contained"
-                color="success"
-                onClick={() => handleCallNextToken()}
-                startIcon={<Volume2 className="w-4 h-4" />}
-                sx={{
-                  py: 0.9,
-                  px: 2.2,
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  borderRadius: 2.5,
-                  boxShadow: '0 4px 12px 0 rgba(5, 150, 105, 0.25)',
-                  textTransform: 'none',
-                  backgroundColor: '#059669',
-                  '&:hover': { backgroundColor: '#047857' },
-                }}
-              >
-                Call Next Token
-              </Button>
+              <Ticket className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h2 className="text-sm font-medium text-zinc-900 dark:text-white">
+                All OPD Tokens
+              </h2>
+              <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                {opdTokens.length}
+              </span>
             </div>
           </div>
 
-          {/* Currently In Cabin Banner */}
-          {currentServingToken ? (
-            <div className="bg-gradient-to-r from-sky-900 via-indigo-900 to-slate-900 text-white p-5 rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex items-start gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-xs border border-white/20 flex flex-col items-center justify-center font-mono">
-                  <span className="text-[10px] uppercase font-bold text-sky-300">SERVING</span>
-                  <span className="text-xl font-extrabold text-white">{currentServingToken.tokenDisplay}</span>
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-lg text-white">
-                      {currentServingToken.patientName}
-                    </span>
-                    <span className="text-xs px-2 py-0.5 rounded-md bg-sky-500/30 text-sky-200 font-mono">
-                      {currentServingToken.patientMrn}
-                    </span>
-                    <span className="text-xs text-sky-200">
-                      ({currentServingToken.patientGender}, {currentServingToken.patientAge}y)
-                    </span>
-                  </div>
-                  <p className="text-xs text-sky-200 mt-0.5">
-                    Consulting with: <strong className="text-white">{currentServingToken.doctorName}</strong> &bull; {currentServingToken.roomNumber || 'Chamber'}
-                  </p>
-                  <p className="text-xs text-slate-300 italic mt-1">&ldquo;{currentServingToken.reason}&rdquo;</p>
-                  {currentServingToken.vitals && (
-                    <div className="flex items-center gap-3 text-[11px] text-sky-300 mt-2 font-mono">
-                      <span>BP: {currentServingToken.vitals.bp || '—'}</span>
-                      <span>Pulse: {currentServingToken.vitals.pulse || '—'}</span>
-                      <span>Temp: {currentServingToken.vitals.temp || '—'}</span>
-                      <span>SpO2: {currentServingToken.vitals.spo2 || '—'}%</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => {
-                    setTokenForComplete(currentServingToken);
-                    setIsCompleteModalOpen(true);
-                  }}
-                  className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-colors"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  Complete Consultation
-                </button>
-
-                <button
-                  onClick={() => handleSkipToken(currentServingToken)}
-                  className="px-3 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors"
-                  title="Patient not present, skip and call next"
-                >
-                  <SkipForward className="w-4 h-4" />
-                  Skip
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-slate-100 p-4 rounded-xl border border-slate-200 text-slate-500 text-xs flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-slate-400" />
-                <span>No patient currently marked &ldquo;In Consultation&rdquo; for this view.</span>
-              </div>
-              <button
-                onClick={() => handleCallNextToken()}
-                className="px-3 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-700 font-bold text-xs"
-              >
-                Call Next Patient from Queue
-              </button>
-            </div>
-          )}
-
-          {/* Status Filter Pill Bar */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
-              {(['all', 'waiting', 'in_consultation', 'completed', 'skipped'] as const).map((st) => (
-                <button
-                  key={st}
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1 rounded-lg capitalize font-semibold transition-all ${
-                    statusFilter === st
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {st.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
-
-            <span className="text-xs text-slate-500">
-              Showing {filteredTokens.length} token(s)
-            </span>
-          </div>
-
-          {/* Token Queue Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
+          <div className="overflow-auto max-h-[calc(100vh-340px)] min-h-[280px]">
+            <table className="w-full text-left text-xs min-w-[820px]">
+              <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
                 <tr>
-                  <th className="py-3 px-4">Token #</th>
-                  <th className="py-3 px-4">Patient Name & MRN</th>
-                  <th className="py-3 px-4">Doctor & Chamber</th>
-                  <th className="py-3 px-4">Time & Priority</th>
-                  <th className="py-3 px-4">Reason / Symptoms</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Doctor Actions</th>
+                  <th className="py-3 px-4 w-14 text-center">S.No</th>
+                  <th className="py-3 px-4">Token</th>
+                  <th className="py-3 px-4">Patient</th>
+                  <th className="py-3 px-4">Doctor &amp; Dept</th>
+                  <th className="py-3 px-4">Priority</th>
+                  <th className="py-3 px-4">Date &amp; Time</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredTokens.length === 0 ? (
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {opdTokens.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-400">
-                      No tokens found for the selected doctor or status filter today.
+                    <td colSpan={8} className="py-16 px-4 text-center">
+                      <div className="w-11 h-11 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mx-auto mb-2.5">
+                        <Ticket className="w-5 h-5 text-zinc-400" />
+                      </div>
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                        No data found
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                        Click New Token to search or register a patient and issue a token.
+                      </p>
                     </td>
                   </tr>
                 ) : (
-                  filteredTokens.map((token) => (
-                    <tr key={token.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-slate-900 text-white">
-                          {token.tokenDisplay}
-                        </span>
-                      </td>
+                  opdTokens.map((tok, idx) => {
+                    const pat = patients.find((p) => p.id === tok.patientId);
+                    const statusVariant =
+                      tok.status === 'completed'
+                        ? 'success'
+                        : tok.status === 'in_consultation'
+                        ? 'info'
+                        : tok.status === 'waiting'
+                        ? 'warning'
+                        : 'neutral';
+                    const priorityVariant =
+                      tok.priority === 'emergency'
+                        ? 'danger'
+                        : tok.priority === 'senior_citizen'
+                        ? 'purple'
+                        : tok.priority === 'follow_up'
+                        ? 'info'
+                        : 'neutral';
 
-                      <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900">{token.patientName}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          {token.patientMrn} &bull; {token.patientGender}, {token.patientAge}y &bull; {token.patientPhone}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-800">{token.doctorName}</div>
-                        <div className="text-[10px] text-slate-500">
-                          {token.department} &bull; <strong className="text-slate-700">{token.roomNumber || 'Room 101'}</strong>
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <span className="text-slate-600 block">{token.time}</span>
-                        <span className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded capitalize mt-0.5 ${
-                          token.priority === 'emergency'
-                            ? 'bg-rose-100 text-rose-800'
-                            : token.priority === 'senior_citizen'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}>
-                          {token.priority.replace('_', ' ')}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4 max-w-xs truncate text-slate-700" title={token.reason}>
-                        <span>{token.reason}</span>
-                        {token.vitals && (
-                          <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                            BP: {token.vitals.bp || '—'} &bull; Pulse: {token.vitals.pulse || '—'} &bull; SpO2: {token.vitals.spo2 || '—'}%
+                    return (
+                      <tr
+                        key={tok.id}
+                        className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors"
+                      >
+                        <td className="py-3 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="font-mono font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 px-2 py-0.5 rounded">
+                            {tok.tokenDisplay}
                           </span>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-center">
-                        <Badge
-                          variant={
-                            token.status === 'in_consultation'
-                              ? 'info'
-                              : token.status === 'completed'
-                              ? 'success'
-                              : token.status === 'skipped'
-                              ? 'danger'
-                              : 'warning'
-                          }
-                        >
-                          {token.status.replace('_', ' ')}
-                        </Badge>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* If waiting -> Call Patient */}
-                          {token.status === 'waiting' && (
-                            <button
-                              onClick={() => {
-                                updateOpdTokenStatus(token.id, 'in_consultation');
-                                setFeedbackMessage(`Called ${token.tokenDisplay} (${token.patientName})`);
-                                setTimeout(() => setFeedbackMessage(null), 3000);
-                              }}
-                              className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-colors"
-                              title="Call patient to consultation room"
-                            >
-                              <Play className="w-3 h-3 fill-current" />
-                              Call In
-                            </button>
-                          )}
-
-                          {/* If in_consultation -> Complete */}
-                          {token.status === 'in_consultation' && (
-                            <button
-                              onClick={() => {
-                                setTokenForComplete(token);
-                                setIsCompleteModalOpen(true);
-                              }}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-colors"
-                              title="Mark consultation completed"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              Complete
-                            </button>
-                          )}
-
-                          {/* If waiting or in_consultation -> Skip */}
-                          {(token.status === 'waiting' || token.status === 'in_consultation') && (
-                            <button
-                              onClick={() => handleSkipToken(token)}
-                              className="px-2 py-1 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg text-[11px] font-semibold transition-colors"
-                              title="Skip patient / not present"
-                            >
-                              Skip
-                            </button>
-                          )}
-
-                          {/* If skipped -> Recall */}
-                          {token.status === 'skipped' && (
-                            <button
-                              onClick={() => handleRecallToken(token)}
-                              className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors"
-                              title="Recall skipped patient back to active queue"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Recall
-                            </button>
-                          )}
-
-                          {/* Update Vitals */}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            {pat?.photoUrl ? (
+                              <img
+                                src={pat.photoUrl}
+                                alt={tok.patientName}
+                                className="w-8 h-8 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium text-[11px] flex items-center justify-center shrink-0">
+                                {tok.patientName
+                                  .split(/\s+/)
+                                  .slice(0, 2)
+                                  .map((s) => s[0]?.toUpperCase() || '')
+                                  .join('')}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-medium text-zinc-900 dark:text-white truncate">
+                                {tok.patientName}
+                              </p>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono">
+                                {tok.patientMrn} · {tok.patientPhone}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-zinc-800 dark:text-zinc-200">
+                            {tok.doctorName}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {tok.department}
+                            {tok.roomNumber ? ` · ${tok.roomNumber}` : ''}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <Badge variant={priorityVariant} size="sm">
+                            {tok.priority.replace('_', ' ')}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
+                          <p>{tok.date}</p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-500">{tok.time}</p>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <Badge variant={statusVariant} size="sm">
+                            {tok.status.replace('_', ' ')}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
                           <button
+                            type="button"
                             onClick={() => {
-                              setTokenForVitals(token);
-                              setIsVitalsModalOpen(true);
-                            }}
-                            className="p-1 text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                            title="Update Vitals"
-                          >
-                            <Activity className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Transfer Doctor */}
-                          <button
-                            onClick={() => {
-                              setTokenForTransfer(token);
-                              setTransferTargetDoctorId(doctors[0]?.id || '');
-                              setTransferTargetRoom(token.roomNumber || 'Room 101');
-                              setIsTransferModalOpen(true);
-                            }}
-                            className="p-1 text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                            title="Transfer to another doctor / room"
-                          >
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                          </button>
-
-                          {/* Print Slip */}
-                          <button
-                            onClick={() => {
-                              setTokenToPrint(token);
+                              setTokenToPrint(tok);
                               setIsPrintTokenModalOpen(true);
                             }}
-                            className="p-1 text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
                             title="Print Token Slip"
+                            className="px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
                           >
                             <Printer className="w-3.5 h-3.5" />
+                            Print
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1459,42 +876,492 @@ export const OpdTokensView: React.FC = () => {
       )}
 
       {/* ============================================================ */}
-      {/* TAB 3: WAITING HALL TV / QUEUE DISPLAY BOARD                 */}
+      {/* PAGE 2: NEW OPD TOKEN (SEARCH OR REGISTER -> ISSUE TOKEN)    */}
+      {/* ============================================================ */}
+      {activeTab === 'new_token' && (
+        <div className="space-y-6">
+          {/* Patient Search Bar (hidden once patient is selected) */}
+          {!selectedPatient && (
+          <div className="bg-white dark:bg-zinc-950 p-5 rounded-lg border border-zinc-200 dark:border-zinc-800">
+            <h2 className="text-sm font-medium text-zinc-900 dark:text-white mb-1 flex items-center gap-1.5">
+              <Search className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              Search Patient by Phone Number, MRN/UHID, or Full Name
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+              Search an existing patient to issue a token. If not found, you can register and issue a token.
+            </p>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={patientSearchInputRef}
+                type="text"
+                autoFocus
+                placeholder="Type patient phone (e.g. 98451), MRN (e.g. MRN-2026-1001), or name..."
+                value={patientSearchTerm}
+                onChange={(e) => {
+                  setPatientSearchTerm(e.target.value);
+                  if (selectedPatient) setSelectedPatient(null);
+                }}
+                className="w-full pl-10 pr-14 py-2.5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+              />
+              {patientSearchTerm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPatientSearchTerm('');
+                    setSelectedPatient(null);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 text-xs font-medium"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {/* Search Results List (if search term entered) */}
+            {patientSearchTerm.trim() && (
+              <div className="mt-4 border border-zinc-200 dark:border-zinc-800 rounded-md overflow-hidden divide-y divide-zinc-200 dark:divide-zinc-800">
+                {searchedPatients.length > 0 ? (
+                  <>
+                    <div className="p-2.5 bg-zinc-50 dark:bg-zinc-900 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 uppercase flex items-center justify-between">
+                      <span>Found {searchedPatients.length} Existing Patient(s)</span>
+                      <span className="text-blue-600 dark:text-blue-400">Click to Select Patient</span>
+                    </div>
+                    {searchedPatients.map((pat) => (
+                      <div
+                        key={pat.id}
+                        onClick={() => handleSelectPatient(pat)}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-900/60 bg-white dark:bg-zinc-950"
+                      >
+                        <div className="flex items-center gap-3">
+                          {pat.photoUrl ? (
+                            <img
+                              src={pat.photoUrl}
+                              alt={`${pat.firstName} ${pat.lastName}`}
+                              className="w-9 h-9 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center font-medium text-xs uppercase shrink-0">
+                              {pat.firstName[0]}
+                              {pat.lastName[0]}
+                            </div>
+                          )}
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-medium text-zinc-900 dark:text-white text-xs">
+                                {pat.firstName} {pat.lastName}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono">
+                                {pat.mrn}
+                              </span>
+                              <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                                {pat.gender}
+                                {pat.age > 0 ? `, ${pat.age} yrs` : ''}
+                                {pat.bloodGroup ? ` · Blood: ${pat.bloodGroup}` : ''}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-3">
+                              <span className="flex items-center gap-1">
+                                <Phone className="w-3 h-3 text-zinc-400" />
+                                {pat.phone}
+                              </span>
+                              <span className="truncate">{pat.address}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectPatient(pat);
+                          }}
+                          className="px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1 transition-all shrink-0 bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-zinc-700 dark:text-zinc-200 hover:text-blue-700 dark:hover:text-blue-400"
+                        >
+                          Select Patient
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  /* Patient Not Found Banner with Register & Token Action */
+                  <div className="p-4 bg-zinc-50 dark:bg-zinc-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <AlertCircle className="w-5 h-5 text-amber-500 shrink-0" />
+                      <div>
+                        <span className="font-medium text-xs text-zinc-900 dark:text-white">
+                          No data found matching &ldquo;{patientSearchTerm}&rdquo;
+                        </span>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          Click Register Patient &amp; Issue Token to go to the New Patient Inward page.
+                        </p>
+                      </div>
+                    </div>
+                    {onAddPatient && (
+                      <button
+                        type="button"
+                        onClick={onAddPatient}
+                        className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium transition-opacity"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Register Patient &amp; Issue Token
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          )}
+
+          {/* Condition 1: Patient Found & Selected -> Clean Inward Token Card (Add Patient UI style) */}
+          {selectedPatient && (
+            <form
+              onSubmit={handleInwardExistingPatient}
+              className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden"
+            >
+              {/* Card Header */}
+              <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {selectedPatient.photoUrl ? (
+                    <img
+                      src={selectedPatient.photoUrl}
+                      alt={`${selectedPatient.firstName} ${selectedPatient.lastName}`}
+                      className="w-10 h-10 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold text-sm flex items-center justify-center shrink-0">
+                      {selectedPatient.firstName?.[0] || ''}
+                      {selectedPatient.lastName?.[0] || ''}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base font-medium text-zinc-900 dark:text-white truncate">
+                        Step 2: Inward OPD Token for {selectedPatient.firstName} {selectedPatient.lastName}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
+                        {selectedPatient.mrn}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      {selectedPatient.gender}
+                      {selectedPatient.age > 0 ? ` · ${selectedPatient.age} yrs` : ''} · {selectedPatient.phone}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleChangePatient}
+                  className="self-start sm:self-auto px-3 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  Change Patient
+                </button>
+              </div>
+
+              {/* Form Body */}
+              <div className="p-5 sm:p-6 space-y-5">
+                {/* Consulting Doctor & Priority (OPD Chamber removed) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Consulting Doctor &amp; Speciality <span className="text-rose-500">*</span>
+                    </label>
+                    <SearchableSelect
+                      value={selectedDoctorId}
+                      onChange={(val) => {
+                        setSelectedDoctorId(val);
+                        const doc = doctors.find((d) => d.id === val);
+                        if (doc?.departmentName?.includes('Cardiology')) setRoomNumber('OPD Chamber 101');
+                        else if (doc?.departmentName?.includes('Emergency')) setRoomNumber('OPD Chamber 204');
+                        else setRoomNumber('OPD Chamber 302');
+                      }}
+                      placeholder="Select consulting doctor..."
+                      searchPlaceholder="Search doctor or department..."
+                      ariaLabel="Consulting Doctor & Speciality"
+                      options={doctors.map((doc) => ({
+                        value: doc.id,
+                        label: doc.firstName.startsWith('Dr.')
+                          ? `${doc.firstName} ${doc.lastName}`
+                          : `Dr. ${doc.firstName} ${doc.lastName}`,
+                        sublabel: doc.departmentName || doc.specialization,
+                      }))}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Queue Priority
+                    </label>
+                    <SearchableSelect
+                      value={tokenPriority}
+                      onChange={(val) => setTokenPriority(val as TokenPriority)}
+                      placeholder="Select priority..."
+                      searchPlaceholder="Search priority..."
+                      ariaLabel="Queue Priority"
+                      options={[
+                        { value: 'normal', label: 'Normal Walk-in' },
+                        { value: 'senior_citizen', label: 'Senior Citizen / Geriatric (Fast-track)' },
+                        { value: 'emergency', label: 'Emergency / Acute Triage' },
+                        { value: 'follow_up', label: 'Follow-up / Report Review' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {/* Reason for Visit */}
+                <div>
+                  <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Chief Complaint / Reason for Visit <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={visitReason}
+                    onChange={(e) => setVisitReason(e.target.value)}
+                    placeholder="e.g. Fever for 3 days, chest heaviness, routine BP check..."
+                    className="w-full px-3.5 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                  />
+                </div>
+
+                {/* Preliminary Vitals Section */}
+                <div className="border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 rounded-lg p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      Preliminary Reception Vitals (Optional)
+                    </span>
+                    {bmiResult && (
+                      <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs">
+                        <span className="text-zinc-500 dark:text-zinc-400">BMI:</span>
+                        <span className="font-semibold text-zinc-900 dark:text-white tabular-nums">
+                          {bmiResult.value}
+                        </span>
+                        <Badge variant={bmiResult.variant} size="sm">
+                          {bmiResult.label}
+                        </Badge>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 1: Blood Pressure (2 input boxes), Pulse, Temperature, SpO2 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        Blood Pressure (mmHg)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={300}
+                          placeholder="120"
+                          aria-label="Systolic Blood Pressure"
+                          value={bpSystolic}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setBpSystolic(val);
+                            setInwardVitals({
+                              ...inwardVitals,
+                              bp: val || bpDiastolic ? `${val}/${bpDiastolic}` : '',
+                            });
+                          }}
+                          className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 text-center tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                        />
+                        <span className="text-zinc-400 font-medium">/</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          placeholder="80"
+                          aria-label="Diastolic Blood Pressure"
+                          value={bpDiastolic}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setBpDiastolic(val);
+                            setInwardVitals({
+                              ...inwardVitals,
+                              bp: bpSystolic || val ? `${bpSystolic}/${val}` : '',
+                            });
+                          }}
+                          className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 text-center tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        Pulse (BPM)
+                      </label>
+                      <input
+                        type="number"
+                        placeholder="72"
+                        value={inwardVitals.pulse ?? ''}
+                        onChange={(e) =>
+                          setInwardVitals({
+                            ...inwardVitals,
+                            pulse: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        Temperature
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="98.6 F"
+                        value={inwardVitals.temp || ''}
+                        onChange={(e) => setInwardVitals({ ...inwardVitals, temp: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        SpO2 (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        placeholder="99"
+                        value={inwardVitals.spo2 ?? ''}
+                        onChange={(e) =>
+                          setInwardVitals({
+                            ...inwardVitals,
+                            spo2: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 2: Height, Weight & Auto-calculated BMI */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        Height (cm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        placeholder="e.g. 170"
+                        value={inwardVitals.height || ''}
+                        onChange={(e) => setInwardVitals({ ...inwardVitals, height: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        Weight (kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        placeholder="e.g. 65"
+                        value={inwardVitals.weight || ''}
+                        onChange={(e) => setInwardVitals({ ...inwardVitals, weight: e.target.value })}
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        BMI (Auto-calculated)
+                      </label>
+                      <div className="h-[38px] px-3 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 rounded-md flex items-center justify-between gap-2 text-sm">
+                        {bmiResult ? (
+                          <>
+                            <span className="font-semibold text-zinc-900 dark:text-white tabular-nums">
+                              {bmiResult.value} kg/m²
+                            </span>
+                            <Badge variant={bmiResult.variant} size="sm">
+                              {bmiResult.label}
+                            </Badge>
+                          </>
+                        ) : (
+                          <span className="text-xs text-zinc-400 dark:text-zinc-500">
+                            Enter height &amp; weight
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Footer Bar matching Add Patient UI */}
+              <div className="border-t border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 flex flex-wrap items-center justify-end gap-3 bg-zinc-50/60 dark:bg-zinc-900/40">
+                <button
+                  type="button"
+                  onClick={handleChangePatient}
+                  className="px-4 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-sm font-medium rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white transition-opacity inline-flex items-center gap-2"
+                >
+                  <Ticket className="w-4 h-4" />
+                  Generate &amp; Inward OPD Token
+                </button>
+              </div>
+            </form>
+          )}
+
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* WAITING HALL TV / QUEUE DISPLAY BOARD                        */}
       {/* ============================================================ */}
       {activeTab === 'display_board' && (
         <div
           ref={displayBoardRef}
           className={`space-y-6 ${
-            isFullscreen ? 'bg-slate-950 text-white p-8 overflow-y-auto' : ''
+            isFullscreen ? 'bg-zinc-950 text-white p-8 overflow-y-auto min-h-screen' : ''
           }`}
         >
-          {/* TV Display Header */}
-          <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-lg flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400">
-                <Building2 className="w-7 h-7" />
+          {/* TV Display Header (fixed crisp contrast) */}
+          <div className="bg-zinc-900 dark:bg-zinc-900 border border-zinc-800 rounded-xl px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-lg bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+                <Building2 className="w-6 h-6" />
               </div>
               <div>
-                <h2 className="text-xl font-extrabold tracking-tight">
-                  {hospitalProfile.appName} - OPD Live Queue Display Board
+                <h2 className="text-lg sm:text-xl font-semibold tracking-tight !text-white">
+                  {hospitalProfile.appName || 'Easy Care'} — OPD Live Queue Display Board
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Real-time Patient Token Call Display & Waiting Hall Queue &bull; {todayStr}
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Real-time Doctor Queue, Current Patient &amp; Completed Counts · {todayStr}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4 shrink-0">
               <div className="text-right font-mono hidden sm:block">
-                <div className="text-base font-bold text-sky-400">
+                <div className="text-base font-semibold text-blue-400 tabular-nums">
                   {new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                 </div>
-                <div className="text-[10px] text-slate-400">Easy Care OPD</div>
+                <div className="text-[11px] text-zinc-400">{hospitalProfile.appName || 'Easy Care'} OPD</div>
               </div>
 
               <button
+                type="button"
                 onClick={toggleFullscreen}
-                className="px-3 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-md text-xs font-medium text-white flex items-center gap-1.5 transition-colors"
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                 {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen TV Mode'}
@@ -1502,82 +1369,138 @@ export const OpdTokensView: React.FC = () => {
             </div>
           </div>
 
-          {/* Active Chambers Grid (Now Serving) */}
+          {/* Doctor Live Queue Cards Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {doctors.map((doc) => {
-              const activeDocToken = todayTokens.find(
-                (t) => t.doctorId === doc.id && t.status === 'in_consultation'
-              );
-              const nextDocTokens = todayTokens
-                .filter((t) => t.doctorId === doc.id && t.status === 'waiting')
-                .slice(0, 3);
+              const docTodayTokens = todayTokens.filter((t) => t.doctorId === doc.id);
+              const activeDocToken = docTodayTokens.find((t) => t.status === 'in_consultation');
+              const waitingDocTokens = docTodayTokens.filter((t) => t.status === 'waiting');
+              const completedDocCount = docTodayTokens.filter((t) => t.status === 'completed').length;
+              const waitingCountForDoc = waitingDocTokens.length;
 
               return (
                 <div
                   key={doc.id}
-                  className="bg-white rounded-2xl border-2 border-slate-200 overflow-hidden shadow-sm flex flex-col"
+                  className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col"
                 >
-                  <div className="p-3.5 bg-slate-900 text-white flex items-center justify-between">
-                    <div>
-                      <h4 className="font-bold text-sm text-white">
-                        {doc.firstName.startsWith('Dr.') ? `${doc.firstName} ${doc.lastName}` : `Dr. ${doc.firstName} ${doc.lastName}`}
+                  {/* Doctor Card Header */}
+                  <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h4 className="font-semibold text-sm text-zinc-900 dark:text-white truncate">
+                        {doc.firstName.startsWith('Dr.')
+                          ? `${doc.firstName} ${doc.lastName}`
+                          : `Dr. ${doc.firstName} ${doc.lastName}`}
                       </h4>
-                      <span className="text-[11px] text-sky-300 font-semibold">{doc.departmentName}</span>
+                      <p className="text-xs text-blue-600 dark:text-blue-400 mt-0.5 truncate">
+                        {doc.departmentName || doc.specialization}
+                      </p>
                     </div>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 shrink-0">
                       Chamber 10{doc.id.slice(-1) || '1'}
                     </span>
                   </div>
 
-                  {/* Big Number Serving Box */}
-                  <div className="p-6 text-center border-b border-slate-100 bg-sky-50/50 flex-1 flex flex-col items-center justify-center">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      NOW SERVING TOKEN
+                  {/* Per-Doctor Live Counts: Waiting / Serving / Completed */}
+                  <div className="grid grid-cols-3 divide-x divide-zinc-200 dark:divide-zinc-800 border-b border-zinc-200 dark:border-zinc-800">
+                    <div className="p-3 text-center">
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                        Waiting
+                      </p>
+                      <p className="text-xl font-bold text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
+                        {waitingCountForDoc}
+                      </p>
+                    </div>
+                    <div className="p-3 text-center">
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                        Serving
+                      </p>
+                      <p className="text-xl font-bold text-blue-700 dark:text-blue-300 mt-0.5 tabular-nums">
+                        {activeDocToken ? activeDocToken.tokenDisplay : '—'}
+                      </p>
+                    </div>
+                    <div className="p-3 text-center">
+                      <p className="text-[10px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        Completed
+                      </p>
+                      <p className="text-xl font-bold text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
+                        {completedDocCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Current Patient Box */}
+                  <div className="p-5 text-center border-b border-zinc-200 dark:border-zinc-800 bg-blue-50/40 dark:bg-blue-950/15 flex-1 flex flex-col items-center justify-center min-h-[120px]">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                      Current Patient
                     </span>
                     {activeDocToken ? (
-                      <div className="space-y-1 animate-pulse">
-                        <div className="text-4xl font-extrabold font-mono text-emerald-600">
+                      <div className="space-y-1">
+                        <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
                           {activeDocToken.tokenDisplay}
                         </div>
-                        <div className="font-bold text-slate-900 text-sm">
+                        <div className="font-semibold text-zinc-900 dark:text-white text-base">
                           {activeDocToken.patientName}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          Inside Cabin &bull; Call Time: {activeDocToken.calledAt || activeDocToken.time}
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          Inside Cabin · Call Time: {activeDocToken.calledAt || activeDocToken.time}
                         </div>
                       </div>
                     ) : (
-                      <div className="text-slate-400 py-3">
-                        <span className="text-2xl font-mono block font-bold text-slate-300">--</span>
-                        <span className="text-xs">Chamber Waiting for Next Patient</span>
+                      <div className="py-2">
+                        <span className="text-2xl font-mono block font-semibold text-zinc-300 dark:text-zinc-700">
+                          —
+                        </span>
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                          No active patient right now
+                        </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Upcoming Tokens in Chamber */}
-                  <div className="p-3 bg-slate-50 text-xs">
-                    <span className="font-bold text-slate-600 text-[10px] uppercase block mb-1.5">
-                      Next Up in Queue ({nextDocTokens.length} waiting):
-                    </span>
-                    {nextDocTokens.length > 0 ? (
-                      <div className="space-y-1">
-                        {nextDocTokens.map((nextT, idx) => (
+                  {/* Waiting Queue List */}
+                  <div className="p-4 bg-zinc-50/60 dark:bg-zinc-900/40 text-xs">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="font-medium text-zinc-600 dark:text-zinc-400 text-[11px] uppercase tracking-wider">
+                        Waiting Queue
+                      </span>
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-400 tabular-nums">
+                        {waitingCountForDoc} waiting
+                      </span>
+                    </div>
+
+                    {waitingDocTokens.length > 0 ? (
+                      <div className="space-y-1.5">
+                        {waitingDocTokens.slice(0, 5).map((nextT, idx) => (
                           <div
                             key={nextT.id}
-                            className="flex items-center justify-between p-1.5 bg-white rounded-lg border border-slate-200"
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white dark:bg-zinc-950 rounded-md border border-zinc-200 dark:border-zinc-800"
                           >
-                            <span className="font-mono font-bold text-slate-800">
-                              #{idx + 1} &bull; {nextT.tokenDisplay}
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">
+                                #{idx + 1}
+                              </span>
+                              <span className="font-mono font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                                {nextT.tokenDisplay}
+                              </span>
+                              <span className="text-zinc-800 dark:text-zinc-200 truncate">
+                                {nextT.patientName}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                              {nextT.time}
                             </span>
-                            <span className="text-slate-600 truncate max-w-[140px]">
-                              {nextT.patientName}
-                            </span>
-                            <span className="text-[10px] text-slate-400">{nextT.time}</span>
                           </div>
                         ))}
+                        {waitingDocTokens.length > 5 && (
+                          <p className="text-[11px] text-center text-zinc-500 dark:text-zinc-400 pt-1">
+                            +{waitingDocTokens.length - 5} more waiting
+                          </p>
+                        )}
                       </div>
                     ) : (
-                      <span className="text-slate-400 italic text-[11px]">No pending queue.</span>
+                      <p className="text-zinc-400 dark:text-zinc-500 text-[11px] py-1">
+                        No pending queue.
+                      </p>
                     )}
                   </div>
                 </div>

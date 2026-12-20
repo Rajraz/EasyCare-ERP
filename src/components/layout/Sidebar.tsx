@@ -15,11 +15,12 @@ import {
   Ticket,
   X,
   Activity,
-  Search,
   PanelLeftClose,
   PanelLeftOpen,
   Lock,
-  ShieldCheck,
+  ChevronDown,
+  ChevronRight,
+  CheckSquare,
 } from 'lucide-react';
 import Drawer from '@mui/material/Drawer';
 import Tooltip from '@mui/material/Tooltip';
@@ -73,7 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [showLiveQueue, setShowLiveQueue] = useState(true);
 
   const occupiedBedsCount = beds.filter((b) => b.status === 'occupied').length;
   const lowStockMedsCount = pharmacyItems.filter((m) => m.stockQuantity <= m.reorderLevel).length;
@@ -88,19 +89,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navGroups: NavGroup[] = useMemo(
     () => [
       {
-        title: 'Executive Overview',
+        title: 'Workspace',
         items: [
           {
             id: 'dashboard',
-            label: 'Command Center',
+            label: 'Dashboard',
             icon: LayoutDashboard,
             desc: 'Hospital KPIs & Overview',
           },
-        ],
-      },
-      {
-        title: 'Clinical & Patient Care',
-        items: [
           {
             id: 'patients',
             label: 'Patients & EMR',
@@ -111,21 +107,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
           },
           {
             id: 'opd_tokens',
-            label: 'OPD Token Desk',
+            label: 'OPD Tokens',
             icon: Ticket,
-            badge: waitingTokensCount > 0 ? `${waitingTokensCount} active` : undefined,
+            badge: waitingTokensCount > 0 ? `${waitingTokensCount}` : undefined,
             badgeColor: 'sky',
             desc: 'Daily Token & Inward Queue',
           },
           {
             id: 'doctor',
-            label: 'Doctor Desk (OPD)',
+            label: 'Doctor Desk',
             icon: Stethoscope,
             desc: 'Queue & Consultations',
           },
           {
             id: 'wards',
-            label: 'Wards & Bed Map',
+            label: 'Wards & Beds',
             icon: BedDouble,
             badge: `${occupiedBedsCount}/${beds.length}`,
             badgeColor: 'amber',
@@ -134,13 +130,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ],
       },
       {
-        title: 'Ancillary & Pharmacy',
+        title: 'Departments',
         items: [
           {
             id: 'pharmacy',
             label: 'Pharmacy & POS',
             icon: Pill,
-            badge: lowStockMedsCount > 0 ? `${lowStockMedsCount} low` : undefined,
+            badge: lowStockMedsCount > 0 ? `${lowStockMedsCount}` : undefined,
             badgeColor: 'rose',
             desc: 'Inventory & Dispensing',
           },
@@ -148,52 +144,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
             id: 'laboratory',
             label: 'Laboratory (LIS)',
             icon: FlaskConical,
-            badge: pendingLabCount > 0 ? `${pendingLabCount} req` : undefined,
+            badge: pendingLabCount > 0 ? `${pendingLabCount}` : undefined,
             badgeColor: 'sky',
             desc: 'Tests, Samples & Reports',
           },
-        ],
-      },
-      {
-        title: 'Enterprise & Finance',
-        items: [
           {
             id: 'billing',
-            label: 'Billing & Insurance',
+            label: 'Billing & Claims',
             icon: Receipt,
             desc: 'Invoices, Claims & Cashier',
           },
           {
             id: 'finance',
-            label: 'Finance & Accounts',
+            label: 'Finance & ERP',
             icon: Landmark,
             desc: 'PO, GRN, BRS, P&L & Balance Sheet',
           },
           {
             id: 'hrm',
-            label: 'HRM & Attendance',
+            label: 'HRM & Staff',
             icon: UserCheck2,
-            badge: pendingLeavesCount > 0 ? `${pendingLeavesCount} leaves` : undefined,
+            badge: pendingLeavesCount > 0 ? `${pendingLeavesCount}` : undefined,
             badgeColor: 'rose',
             desc: 'Staff, Shifts & Payroll',
           },
           {
             id: 'operations',
-            label: 'Operations & Fleet',
+            label: 'Operations & OT',
             icon: AmbulanceIcon,
             desc: 'Ambulance, OT & Facilities',
           },
-        ],
-      },
-      {
-        title: 'Administration',
-        items: [
           {
             id: 'masters',
-            label: 'Hospital Masters',
+            label: 'Masters & Settings',
             icon: Layers,
-            badge: 'Admin',
-            badgeColor: 'emerald',
             desc: 'Staff, Wards, Formulary & Tests',
           },
         ],
@@ -210,20 +194,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ]
   );
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredGroups = useMemo(() => {
-    if (!normalizedQuery) return navGroups;
-    return navGroups
-      .map((group) => ({
-        ...group,
-        items: group.items.filter(
-          (item) =>
-            item.label.toLowerCase().includes(normalizedQuery) ||
-            item.desc.toLowerCase().includes(normalizedQuery)
-        ),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [navGroups, normalizedQuery]);
+  // Live queue quick items styled like GreatStack MyTasksSidebar
+  const liveQueueItems = useMemo(
+    () => [
+      {
+        id: 'opd_tokens' as ActiveModule,
+        title: 'OPD Waiting Queue',
+        subtitle: `${waitingTokensCount} active token${waitingTokensCount === 1 ? '' : 's'}`,
+        dot: waitingTokensCount > 0 ? 'bg-blue-500' : 'bg-zinc-400',
+      },
+      {
+        id: 'wards' as ActiveModule,
+        title: 'Occupied Ward Beds',
+        subtitle: `${occupiedBedsCount} of ${beds.length} occupied`,
+        dot: occupiedBedsCount > 0 ? 'bg-amber-500' : 'bg-emerald-500',
+      },
+      {
+        id: 'pharmacy' as ActiveModule,
+        title: 'Low Stock Medicines',
+        subtitle: `${lowStockMedsCount} item${lowStockMedsCount === 1 ? '' : 's'} below reorder`,
+        dot: lowStockMedsCount > 0 ? 'bg-rose-500' : 'bg-emerald-500',
+      },
+      {
+        id: 'laboratory' as ActiveModule,
+        title: 'Pending Lab Orders',
+        subtitle: `${pendingLabCount} awaiting report`,
+        dot: pendingLabCount > 0 ? 'bg-emerald-500' : 'bg-zinc-400',
+      },
+    ],
+    [waitingTokensCount, occupiedBedsCount, beds.length, lowStockMedsCount, pendingLabCount]
+  );
 
   const handleItemClick = (id: ActiveModule) => {
     onSelectModule(id);
@@ -232,54 +232,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const getBadgeStyle = (isActive: boolean, color?: NavItem['badgeColor']) => {
-    if (isActive) {
-      return 'bg-teal-600/15 text-teal-800 border-teal-300/70';
-    }
-    switch (color) {
-      case 'rose':
-        return 'bg-rose-50 text-rose-700 border-rose-200';
-      case 'amber':
-        return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'sky':
-        return 'bg-sky-50 text-sky-700 border-sky-200';
-      case 'emerald':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      default:
-        return 'bg-slate-100 text-slate-600 border-slate-200';
-    }
-  };
-
   const renderNavContent = (isMobile: boolean) => {
     const compact = !isMobile && isCollapsed;
 
     return (
-      <div className="flex flex-col h-full bg-white text-slate-700 select-none">
-        {/* Enterprise Navigation Header */}
+      <div className="flex flex-col h-full bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 select-none">
+        {/* Top Workspace Header — seamless full-row deep slate header with subtle green shadow */}
         <div
           className={cn(
-            'px-3.5 py-3 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-slate-50/60',
+            'relative z-30 px-4 h-16 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900 border-b border-emerald-500/35 shadow-[0_6px_20px_-6px_rgba(16,185,129,0.35)] flex items-center justify-between gap-2 shrink-0',
             compact && 'justify-center px-2'
           )}
         >
           {!compact && (
-            <div className="flex items-center gap-2.5 min-w-0">
-              {isMobile ? (
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-emerald-600 to-teal-600 flex items-center justify-center text-white shadow-xs shrink-0">
-                  <Activity className="w-4 h-4" />
-                </div>
-              ) : (
-                <div className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/15 shrink-0" />
-              )}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shrink-0 shadow-sm">
+                <Activity className="w-4 h-4" />
+              </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold text-slate-800 uppercase tracking-wider truncate">
-                  {isMobile ? hospitalProfile.appName || 'Easy Care' : 'Enterprise Workspace'}
+                <p className="font-semibold text-white text-sm truncate leading-tight">
+                  {hospitalProfile.appName || 'Easy Care'}
                 </p>
-                {!isMobile && (
-                  <p className="text-[10px] text-slate-500 font-medium truncate">
-                    Clinical & ERP Suite
-                  </p>
-                )}
+                <p className="text-xs text-slate-400 truncate leading-tight mt-0.5">
+                  12 hospital modules
+                </p>
               </div>
             </div>
           )}
@@ -287,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {isMobile ? (
             <button
               onClick={onCloseMobile}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition-colors"
+              className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
               aria-label="Close Mobile Navigation"
             >
               <X className="w-4 h-4" />
@@ -297,7 +273,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCollapsed((prev) => !prev)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 border border-transparent hover:border-teal-200/70 transition-all"
+                className="p-1.5 rounded text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
                 aria-label={compact ? 'Expand Sidebar' : 'Collapse Sidebar'}
               >
                 {compact ? (
@@ -310,50 +286,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Quick Module Filter */}
-        {!compact && (
-          <div className="px-3 pt-3 pb-1">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Quick find module..."
-                aria-label="Quick find module"
-                className="w-full pl-8 pr-7 py-1.5 text-[11px] font-medium bg-slate-50 border border-slate-200/90 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15 transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label="Clear module filter"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Categorized Navigation List */}
-        <nav className="flex-1 px-2.5 py-2.5 space-y-4 overflow-y-auto">
-          {filteredGroups.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[11px] text-slate-400">
-              No modules match "{searchQuery}"
-            </div>
-          ) : (
-            filteredGroups.map((group) => (
-              <div key={group.title} className="space-y-1">
+        {/* Sidebar Body & Footer Wrapper (border-r starts below the unified header) */}
+        <div className={cn('flex-1 min-h-0 flex flex-col', !isMobile && 'border-r border-zinc-200 dark:border-zinc-800')}>
+        {/* Scrollable Navigation Body */}
+        <div className="flex-1 overflow-y-auto no-scrollbar flex flex-col">
+          {/* Primary Navigation Groups */}
+          <nav className="p-3 space-y-5">
+            {navGroups.map((group) => (
+              <div key={group.title} className="space-y-0.5">
                 {!compact ? (
-                  <div className="px-2.5 pb-1 flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  <div className="px-3 pb-1.5">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                       {group.title}
                     </span>
                   </div>
                 ) : (
-                  <div className="mx-2 my-1 border-t border-slate-200/80 first:hidden" />
+                  <div className="mx-2 my-2 border-t border-zinc-200 dark:border-zinc-800 first:hidden" />
                 )}
 
                 {group.items.map((item) => {
@@ -365,70 +313,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       key={item.id}
                       onClick={() => handleItemClick(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={!compact ? item.desc : undefined}
                       className={cn(
-                        'relative w-full flex items-center justify-between rounded-xl text-left transition-all duration-150 group',
-                        compact ? 'px-0 py-2 justify-center' : 'px-2.5 py-2',
+                        'w-full flex items-center justify-between rounded text-left transition-all',
+                        compact ? 'px-0 py-2 justify-center' : 'py-2 px-3',
                         isActive
-                          ? 'bg-gradient-to-r from-teal-50 via-emerald-50/60 to-white text-teal-950 border border-teal-200/90 shadow-[0_2px_10px_-3px_rgba(13,148,136,0.18)]'
-                          : 'text-slate-700 border border-transparent hover:bg-slate-50 hover:border-slate-200/70 hover:text-slate-900',
-                        !isAllowed && 'opacity-55 hover:opacity-80'
+                          ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-medium'
+                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 hover:text-zinc-900 dark:hover:text-white',
+                        !isAllowed && 'opacity-50 hover:opacity-75'
                       )}
                     >
-                      {/* Active Vertical Accent Indicator */}
-                      {isActive && !compact && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600"
-                        />
-                      )}
-
-                      <div className={cn('flex items-center min-w-0', compact ? '' : 'gap-2.5 pl-1')}>
-                        <div
+                      <div className={cn('flex items-center min-w-0', compact ? '' : 'gap-3')}>
+                        <Icon
                           className={cn(
-                            'w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                            'w-4 h-4 shrink-0',
                             isActive
-                              ? 'bg-gradient-to-tr from-teal-600 to-emerald-600 text-white shadow-xs'
-                              : 'bg-slate-100/90 text-slate-500 group-hover:bg-teal-50 group-hover:text-teal-700'
+                              ? 'text-blue-600 dark:text-blue-400'
+                              : 'text-zinc-500 dark:text-zinc-400'
                           )}
-                        >
-                          <Icon className="w-4 h-4" />
-                        </div>
-
-                        {!compact && (
-                          <div className="min-w-0">
-                            <p
-                              className={cn(
-                                'text-xs truncate leading-tight',
-                                isActive ? 'font-bold text-teal-950' : 'font-semibold text-slate-800'
-                              )}
-                            >
-                              {item.label}
-                            </p>
-                            <p
-                              className={cn(
-                                'text-[10px] truncate mt-0.5 leading-tight',
-                                isActive ? 'text-teal-700/80 font-medium' : 'text-slate-400 font-normal'
-                              )}
-                            >
-                              {item.desc}
-                            </p>
-                          </div>
-                        )}
+                        />
+                        {!compact && <span className="text-sm truncate">{item.label}</span>}
                       </div>
 
                       {!compact && (
-                        <div className="flex items-center gap-1 shrink-0 ml-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
                           {!isAllowed && (
                             <Lock
-                              className="w-3 h-3 text-slate-400 shrink-0"
+                              className="w-3 h-3 text-zinc-400 dark:text-zinc-500"
                               aria-label="Restricted by RBAC"
                             />
                           )}
                           {item.badge && (
                             <span
                               className={cn(
-                                'text-[10px] font-semibold px-1.5 py-0.5 rounded-md border leading-none',
-                                getBadgeStyle(isActive, item.badgeColor)
+                                'text-[11px] px-1.5 py-0.5 rounded font-medium leading-none tabular-nums',
+                                isActive
+                                  ? 'bg-zinc-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-100'
+                                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
                               )}
                             >
                               {item.badge}
@@ -454,46 +376,81 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   return button;
                 })}
               </div>
-            ))
-          )}
-        </nav>
+            ))}
+          </nav>
 
-        {/* Executive Footer & Workstation User Card */}
-        <div
-          className={cn(
-            'border-t border-slate-200/80 bg-slate-50/80 shrink-0',
-            compact ? 'p-2.5 flex flex-col items-center gap-2' : 'p-3 space-y-2.5'
-          )}
-        >
+          {/* Collapsible Live Queue Section (Reference MyTasksSidebar style) */}
           {!compact && (
-            <div className="flex items-center justify-between px-1 text-[10px] text-slate-500">
-              <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                NABH Compliant
-              </span>
-              <span className="font-mono text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200/70 px-1.5 py-0.5 rounded">
-                v2.4
-              </span>
+            <div className="mt-1 px-3 pb-4">
+              <hr className="border-zinc-200 dark:border-zinc-800 mb-3" />
+              <div
+                onClick={() => setShowLiveQueue((prev) => !prev)}
+                className="flex items-center justify-between px-3 py-2 rounded-md cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <CheckSquare className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                  <h3 className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                    Live Alerts
+                  </h3>
+                  <span className="bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs px-1.5 py-0.5 rounded tabular-nums leading-none">
+                    {liveQueueItems.length}
+                  </span>
+                </div>
+                {showLiveQueue ? (
+                  <ChevronDown className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                )}
+              </div>
+
+              {showLiveQueue && (
+                <div className="mt-1.5 pl-2 space-y-0.5">
+                  {liveQueueItems.map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => handleItemClick(q.id)}
+                      className="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-md transition-colors text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      <span className={cn('w-2 h-2 rounded-full shrink-0', q.dot)} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium truncate leading-tight">{q.title}</p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-500 truncate mt-0.5">
+                          {q.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
+        </div>
 
+        {/* Minimal Footer User Bar */}
+        <div
+          className={cn(
+            'border-t border-zinc-200 dark:border-zinc-800 p-3 shrink-0',
+            compact && 'flex justify-center'
+          )}
+        >
           <div
             className={cn(
-              'rounded-xl bg-white border border-slate-200/90 shadow-xs flex items-center',
-              compact ? 'p-1.5 justify-center' : 'p-2.5 justify-between gap-2'
+              'flex items-center',
+              compact ? 'justify-center' : 'justify-between gap-2 px-1'
             )}
           >
             {!compact && (
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-[11px] shrink-0">
+                <div className="w-7 h-7 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center font-medium text-[11px] shrink-0">
                   {currentUser.firstName[0]}
                   {currentUser.lastName[0]}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-slate-800 truncate leading-tight">
+                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100 truncate leading-tight">
                     {currentUser.firstName} {currentUser.lastName}
                   </p>
-                  <p className="text-[10px] text-slate-500 capitalize truncate leading-tight mt-0.5">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 capitalize truncate leading-tight">
                     {currentUser.role.replace('_', ' ')}
                   </p>
                 </div>
@@ -507,12 +464,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   logout();
                 }}
                 aria-label="Sign Out of Workstation"
-                className="p-1.5 rounded-lg bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200/80 hover:border-rose-200 transition-colors shrink-0"
+                className="p-1.5 rounded text-zinc-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
               </button>
             </Tooltip>
           </div>
+        </div>
         </div>
       </div>
     );
@@ -520,17 +478,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Persistent Sidebar (Only on large screens: lg+) */}
+      {/* Desktop Full-Height Persistent Sidebar (lg+) */}
       <aside
         className={cn(
-          'hidden lg:flex flex-col shrink-0 min-h-[calc(100vh-4rem)] bg-white border-r border-slate-200/90 transition-[width] duration-200 ease-out',
-          isCollapsed ? 'w-[76px]' : 'w-[272px]'
+          'hidden lg:flex flex-col shrink-0 h-screen bg-white dark:bg-zinc-900 transition-[width] duration-200 ease-out',
+          isCollapsed ? 'w-[70px]' : 'w-[260px]'
         )}
       >
         {renderNavContent(false)}
       </aside>
 
-      {/* Mobile / Tablet Responsive Drawer (Slide-out menu for < lg screens) */}
+      {/* Mobile / Tablet Responsive Drawer (< lg screens) */}
       <Drawer
         anchor="left"
         open={isOpenMobile || false}
@@ -538,15 +496,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
         sx={{
           display: { xs: 'block', lg: 'none' },
           '& .MuiDrawer-paper': {
-            width: 288,
+            width: 268,
             maxWidth: '85vw',
-            bgcolor: '#ffffff',
-            color: '#334155',
-            borderRight: '1px solid #e2e8f0',
+            backgroundImage: 'none',
+            borderRight: '1px solid',
+            borderColor: 'divider',
           },
         }}
       >
-        <div className="h-full bg-white text-slate-700">{renderNavContent(true)}</div>
+        <div className="h-full">{renderNavContent(true)}</div>
       </Drawer>
     </>
   );

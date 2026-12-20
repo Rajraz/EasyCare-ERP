@@ -1,11 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Activity,
-  ShieldCheck,
   Clock,
-  Database,
   ChevronDown,
-  Sparkles,
   PhoneCall,
   Calendar,
   Building2,
@@ -16,34 +12,55 @@ import {
   LogOut,
   Globe,
   Smartphone,
-  Settings,
   UserCheck,
-  Menu,
-  X,
+  PanelLeft,
+  Search,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useHospital } from '../../context/HospitalContext';
-import { UserRole } from '../../types/hospital';
+import { useThemeMode } from '../../context/ThemeContext';
 import { formatDate } from '../../lib/utils';
 import { Modal } from '../common/Modal';
+import { ActiveModule } from './Sidebar';
 
 interface NavbarProps {
   onNavigateEmergency?: () => void;
   onNavigateMasters?: () => void;
+  onSelectModule?: (module: ActiveModule) => void;
   onToggleMobileMenu?: () => void;
   isMobileMenuOpen?: boolean;
 }
 
+const QUICK_JUMP_MODULES: { id: ActiveModule; label: string; category: string }[] = [
+  { id: 'dashboard', label: 'Dashboard', category: 'Overview' },
+  { id: 'patients', label: 'Patients & EMR', category: 'Clinical' },
+  { id: 'opd_tokens', label: 'OPD Tokens', category: 'Clinical' },
+  { id: 'doctor', label: 'Doctor Desk', category: 'Clinical' },
+  { id: 'wards', label: 'Wards & Beds', category: 'Clinical' },
+  { id: 'pharmacy', label: 'Pharmacy & POS', category: 'Departments' },
+  { id: 'laboratory', label: 'Laboratory (LIS)', category: 'Departments' },
+  { id: 'billing', label: 'Billing & Claims', category: 'Enterprise' },
+  { id: 'finance', label: 'Finance & ERP', category: 'Enterprise' },
+  { id: 'hrm', label: 'HRM & Staff', category: 'Enterprise' },
+  { id: 'operations', label: 'Operations & OT', category: 'Enterprise' },
+  { id: 'masters', label: 'Masters & Settings', category: 'Admin' },
+];
+
 export const Navbar: React.FC<NavbarProps> = ({
   onNavigateEmergency,
   onNavigateMasters,
+  onSelectModule,
   onToggleMobileMenu,
-  isMobileMenuOpen,
 }) => {
   const { currentUser, logout } = useAuth();
-  const { staff, attendance, clockInStaff, clockOutStaff, hospitalProfile } = useHospital();
+  const { staff, attendance, clockInStaff, clockOutStaff } = useHospital();
+  const { theme, toggleTheme } = useThemeMode();
   const [userProfileMenuOpen, setUserProfileMenuOpen] = useState(false);
   const [attendanceModalOpen, setAttendanceModalOpen] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
 
   // Attendance Punch State
   const [punchMode, setPunchMode] = useState<'inside' | 'outside'>('inside');
@@ -51,7 +68,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [punchRemarks, setPunchRemarks] = useState('');
   const [punchResult, setPunchResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  // Find active staff member from latest hospitalContext staff state to ensure dynamic privilege updates
   const activeStaffMember = staff.find((s) => s.id === currentUser.id) || currentUser;
   const privilege = activeStaffMember.attendancePrivilege || 'inside_only';
   const isAttendanceRequired = activeStaffMember.isAttendanceRequired !== false;
@@ -62,12 +78,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   );
   const isClockedIn = Boolean(userAttendance?.clockIn && !userAttendance?.clockOut);
 
-  // Check if current punchMode is allowed for this staff
   const isModeAllowed =
     isAttendanceRequired &&
     (privilege === 'both' ||
       (punchMode === 'inside' && privilege === 'inside_only') ||
       (punchMode === 'outside' && privilege === 'outside_only'));
+
+  const filteredModules = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase();
+    if (!q) return QUICK_JUMP_MODULES;
+    return QUICK_JUMP_MODULES.filter(
+      (m) => m.label.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)
+    );
+  }, [quickSearch]);
 
   const handlePunchClockIn = () => {
     setPunchResult(null);
@@ -87,182 +110,222 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs">
-      <div className="px-3 sm:px-4 lg:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
-        {/* Brand / Logo & Mobile Menu Toggle */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Hamburger Menu Toggle on Mobile */}
-          <button
-            onClick={onToggleMobileMenu}
-            className="lg:hidden p-2 -ml-1 rounded-xl text-slate-700 hover:bg-slate-100 active:scale-95 transition-all"
-            aria-label="Toggle Mobile Navigation Drawer"
-          >
-            {isMobileMenuOpen ? (
-              <X className="w-5 h-5 text-slate-800" />
-            ) : (
-              <Menu className="w-5 h-5 text-slate-800" />
-            )}
-          </button>
+    <header className="relative w-full h-16 bg-gradient-to-r from-slate-800 via-slate-800 to-slate-900 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-950 border-b border-emerald-500/35 shadow-[0_6px_20px_-6px_rgba(16,185,129,0.35)] px-4 sm:px-6 lg:px-8 xl:px-10 flex items-center justify-between gap-3 shrink-0 z-30">
+      {/* Left section: Sidebar Trigger + Clean Quick Search */}
+      <div className="flex items-center gap-3 min-w-0 flex-1 max-w-md">
+        <button
+          type="button"
+          onClick={onToggleMobileMenu}
+          className="lg:hidden p-2 -ml-1 rounded-lg transition-colors text-slate-200 hover:text-white hover:bg-white/10"
+          aria-label="Toggle Mobile Navigation Drawer"
+        >
+          <PanelLeft className="w-5 h-5" />
+        </button>
 
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-600 to-sky-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 shrink-0">
-            <Activity className="w-5 h-5 sm:w-6 sm:h-6 animate-pulse" />
-          </div>
-          <span className="font-extrabold text-base sm:text-xl tracking-tight text-slate-900 truncate max-w-[130px] sm:max-w-none">
-            {hospitalProfile.appName || 'Easy Care'}
-          </span>
+        {/* Reference Minimal Search Input with Working Module Quick-Jump */}
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 dark:text-zinc-500 w-3.5 h-3.5 pointer-events-none" />
+          <input
+            type="text"
+            value={quickSearch}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
+            onChange={(e) => setQuickSearch(e.target.value)}
+            placeholder="Search modules, departments..."
+            aria-label="Quick jump to module"
+            className="pl-8 pr-4 py-1.5 w-full bg-white dark:bg-zinc-900 border border-white/80 dark:border-zinc-700 rounded-md text-sm !text-zinc-900 dark:!text-white placeholder:!text-zinc-400 dark:placeholder:!text-zinc-500 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-400/70 focus:border-blue-400 transition"
+          />
+
+          {searchFocused && (
+            <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-md shadow-lg py-1 z-50 max-h-64 overflow-y-auto">
+              {filteredModules.length === 0 ? (
+                <p className="px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  No matching modules
+                </p>
+              ) : (
+                filteredModules.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onMouseDown={() => {
+                      onSelectModule?.(m.id);
+                      setQuickSearch('');
+                      setSearchFocused(false);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    <span className="text-sm text-zinc-800 dark:text-zinc-100">{m.label}</span>
+                    <span className="text-[11px] text-zinc-400 dark:text-zinc-500">{m.category}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right section: Date, Emergency, Attendance, Theme Toggle & Avatar */}
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* Compact Date */}
+        <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white dark:bg-zinc-900 border border-white/80 dark:border-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 shadow-sm">
+          <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span className="tabular-nums">{todayStr}</span>
         </div>
 
-        {/* Center: System Status & Emergency Hotkey (Desktop/Tablet) */}
-        <div className="hidden md:flex items-center gap-3">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-xs">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-semibold text-slate-700">{todayStr}</span>
-          </div>
+        {/* Emergency Hotkey */}
+        <button
+          type="button"
+          onClick={() => onNavigateEmergency?.()}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-rose-50 dark:bg-zinc-900 dark:hover:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-700 dark:text-rose-300 text-xs font-medium shadow-sm transition-colors"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+          <PhoneCall className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+          <span className="hidden xl:inline">Emergency: Ext 911</span>
+          <span className="xl:hidden">911</span>
+        </button>
 
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-            <PhoneCall className="w-3.5 h-3.5 text-rose-600 animate-bounce" />
-            <span>Casualty / 108 Emergency: Ext 911</span>
-          </div>
-        </div>
-
-        {/* Right: Attendance & User Profile */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Biometric & Geolocation Attendance Button (Responsive for all screen sizes) */}
-          <button
-            onClick={() => {
-              setPunchResult(null);
-              setAttendanceModalOpen(true);
-            }}
-            title={isClockedIn ? 'Click to Review Duty & Clock Out' : 'Click to Mark Attendance Clock In'}
-            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-              isClockedIn
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 shadow-xs'
-                : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+        {/* Attendance Punch Button */}
+        <button
+          type="button"
+          onClick={() => {
+            setPunchResult(null);
+            setAttendanceModalOpen(true);
+          }}
+          title={isClockedIn ? 'Click to Review Duty & Clock Out' : 'Click to Mark Attendance Clock In'}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border shadow-sm transition-colors ${
+            isClockedIn
+              ? 'bg-white hover:bg-emerald-50 dark:bg-zinc-900 dark:hover:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+              : 'bg-white hover:bg-slate-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border-white/80 dark:border-zinc-700'
+          }`}
+        >
+          <Clock
+            className={`w-3.5 h-3.5 shrink-0 ${
+              isClockedIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'
             }`}
+          />
+          {isClockedIn ? (
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="hidden sm:inline">On Duty</span>
+            </span>
+          ) : (
+            <span className="hidden sm:inline">Attendance</span>
+          )}
+        </button>
+
+        {/* Light / Dark Theme Toggle */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+          title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+          className="size-8 flex items-center justify-center bg-white hover:bg-slate-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-white/80 dark:border-zinc-700 rounded-lg shadow-sm transition active:scale-95"
+        >
+          {theme === 'light' ? (
+            <Moon className="size-4 text-zinc-700" />
+          ) : (
+            <Sun className="size-4 text-yellow-400" />
+          )}
+        </button>
+
+        {/* User Avatar & Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setUserProfileMenuOpen(!userProfileMenuOpen)}
+            className="flex items-center gap-1.5 p-0.5 pr-1.5 rounded-full bg-white hover:bg-slate-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 border border-white/80 dark:border-zinc-700 shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
           >
-            <Clock className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-            {isClockedIn ? (
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="hidden sm:inline">Duty: Clocked In</span>
-                <span className="sm:hidden font-mono text-[11px]">On Duty</span>
-              </span>
-            ) : (
-              <span>
-                <span className="hidden sm:inline">Mark Attendance</span>
-                <span className="sm:hidden text-[11px]">Punch</span>
-              </span>
-            )}
+            <div className="size-7 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 text-white flex items-center justify-center font-semibold text-xs shrink-0">
+              {currentUser.firstName[0]}
+              {currentUser.lastName[0]}
+            </div>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-300 hidden sm:block" />
           </button>
 
-          {/* User Profile Info & Sign Out Menu */}
-          <div className="relative pl-1 sm:pl-2 border-l border-slate-200">
-            <button
-              onClick={() => setUserProfileMenuOpen(!userProfileMenuOpen)}
-              className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-slate-100 transition-colors text-left"
-            >
-              <div className="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-                {currentUser.firstName[0]}
-                {currentUser.lastName[0]}
-              </div>
-              <div className="hidden lg:block text-left">
-                <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-bold text-slate-800 leading-tight">
+          {userProfileMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setUserProfileMenuOpen(false)}
+              />
+              <div className="absolute right-0 mt-2 w-72 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg z-50 p-3 text-xs">
+                <div className="p-2.5 bg-zinc-50 dark:bg-zinc-800/60 rounded-md border border-zinc-200/80 dark:border-zinc-700/80 mb-2">
+                  <p className="font-semibold text-zinc-900 dark:text-white text-sm">
                     {currentUser.firstName} {currentUser.lastName}
                   </p>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" title="Active Account" />
+                  <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium">
+                    @{currentUser.username || 'user'}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {currentUser.email}
+                  </p>
+                  <div className="mt-2 pt-2 border-t border-zinc-200 dark:border-zinc-700 flex items-center gap-2">
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Active
+                    </span>
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-400 flex items-center gap-1">
+                      <Globe className="w-3 h-3" />
+                      Web ERP
+                    </span>
+                  </div>
                 </div>
-                <p className="text-[10px] text-slate-500 leading-tight">{currentUser.designation}</p>
-              </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
-            </button>
 
-            {/* Profile Dropdown Popup */}
-            {userProfileMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setUserProfileMenuOpen(false)}
-                />
-                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl z-50 p-3 text-xs animate-in fade-in slide-in-from-top-2">
-                  <div className="p-2 bg-slate-50 rounded-xl border border-slate-100 mb-2">
-                    <p className="font-bold text-slate-900 text-xs">
-                      {currentUser.firstName} {currentUser.lastName}
-                    </p>
-                    <p className="text-[11px] text-sky-700 font-medium">@{currentUser.username || 'user'}</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">{currentUser.email}</p>
-                    <div className="mt-2 pt-2 border-t border-slate-200/60 flex items-center gap-2">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 uppercase flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                        Status: Active
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 uppercase flex items-center gap-1">
-                        <Globe className="w-3 h-3 text-sky-600" />
-                        Web ERP
-                      </span>
-                    </div>
+                <div className="px-2 py-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-zinc-400" />
+                      Web ERP Access:
+                    </span>
+                    <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                      Enabled
+                    </span>
                   </div>
-
-                  {/* Channel Access Overview */}
-                  <div className="px-2 py-1.5 text-[11px] text-slate-600 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-slate-500">
-                        <Globe className="w-3.5 h-3.5 text-slate-400" />
-                        Web ERP Access:
-                      </span>
-                      <span className="font-bold text-emerald-600">Enabled</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-slate-500">
-                        <Smartphone className="w-3.5 h-3.5 text-slate-400" />
-                        Mobile App Access:
-                      </span>
-                      <span className={`font-bold ${currentUser.allowMobileAccess !== false ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {currentUser.allowMobileAccess !== false ? 'Enabled' : 'Disabled'}
-                      </span>
-                    </div>
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-zinc-400" />
+                      Mobile App Access:
+                    </span>
+                    <span
+                      className={`font-medium ${
+                        currentUser.allowMobileAccess !== false
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-zinc-400'
+                      }`}
+                    >
+                      {currentUser.allowMobileAccess !== false ? 'Enabled' : 'Disabled'}
+                    </span>
                   </div>
+                </div>
 
-                  {/* Navigation Shortcuts */}
-                  <div className="pt-2 border-t border-slate-100 mt-2 space-y-1">
-                    {onNavigateMasters && (
-                      <button
-                        onClick={() => {
-                          setUserProfileMenuOpen(false);
-                          onNavigateMasters();
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-slate-700 hover:bg-sky-50 hover:text-sky-800 font-semibold transition-colors text-left"
-                      >
-                        <UserCheck className="w-4 h-4 text-sky-600" />
-                        <span>Manage Master Users & Access</span>
-                      </button>
-                    )}
-
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 mt-2 space-y-1">
+                  {onNavigateMasters && (
                     <button
                       onClick={() => {
                         setUserProfileMenuOpen(false);
-                        logout();
+                        onNavigateMasters();
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-bold transition-colors text-left"
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium transition-colors text-left"
                     >
-                      <LogOut className="w-4 h-4 text-rose-500" />
-                      <span>Sign Out Workstation</span>
+                      <UserCheck className="w-4 h-4 text-blue-500" />
+                      <span>Manage Master Users & Access</span>
                     </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+                  )}
 
-          {/* Quick Standalone Log Out Button */}
-          <button
-            onClick={logout}
-            title="Sign Out Workstation"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-rose-50 hover:text-rose-600 border border-slate-200 text-slate-600 text-xs font-semibold transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5 text-rose-500" />
-            <span className="hidden xl:inline">Logout</span>
-          </button>
+                  <button
+                    onClick={() => {
+                      setUserProfileMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-medium transition-colors text-left"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out Workstation</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -277,25 +340,25 @@ export const Navbar: React.FC<NavbarProps> = ({
         >
           <div className="space-y-4 text-xs">
             {/* Active Privilege & Attendance Required Badge Banner */}
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400">
+                  <span className="text-[10px] uppercase font-medium text-zinc-400 dark:text-zinc-500">
                     Staff Master Attendance Policy & Privilege
                   </span>
-                  <p className="font-bold text-slate-800 text-sm mt-0.5">
+                  <p className="font-medium text-zinc-800 dark:text-zinc-100 text-sm mt-0.5">
                     {privilege === 'both' ? (
-                      <span className="text-sky-700 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-sky-500" />
+                      <span className="text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-blue-500" />
                         Inside Hospital & Outside Premises Authorized
                       </span>
                     ) : privilege === 'outside_only' ? (
-                      <span className="text-purple-700 flex items-center gap-1.5">
+                      <span className="text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
                         <MapPin className="w-3.5 h-3.5" />
                         Outside Premises Only (Field Staff)
                       </span>
                     ) : (
-                      <span className="text-emerald-700 flex items-center gap-1.5">
+                      <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                         <Building2 className="w-3.5 h-3.5" />
                         Inside Hospital Premises Only (Biometric Gate)
                       </span>
@@ -303,133 +366,129 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </p>
                 </div>
 
-                <span className="text-[10px] font-mono font-semibold px-2 py-1 rounded bg-slate-200 text-slate-700">
+                <span className="text-[10px] font-mono font-medium px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 shrink-0">
                   {activeStaffMember.departmentName}
                 </span>
               </div>
 
-              {/* Attendance Mandatory vs Exempt status */}
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60 text-[11px]">
-                <span className="text-slate-500 font-medium">Duty Punch Policy:</span>
+              <div className="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800 text-[11px]">
+                <span className="text-zinc-500 dark:text-zinc-400">Duty Punch Policy:</span>
                 {isAttendanceRequired ? (
-                  <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
                     Attendance Required (Punch Allowed)
                   </span>
                 ) : (
-                  <span className="font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-300 flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3 text-slate-500" />
-                    Attendance Exempt / Not Required (Duty Punch Disabled)
+                  <span className="font-medium text-zinc-600 dark:text-zinc-300 bg-zinc-200 dark:bg-zinc-800 px-2 py-0.5 rounded flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" />
+                    Attendance Exempt / Not Required
                   </span>
                 )}
               </div>
             </div>
 
-            {/* If currently Clocked In: Show clock-out interface */}
             {isClockedIn ? (
-              <div className="space-y-3 bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-emerald-900">
+              <div className="space-y-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-md p-4 text-emerald-900 dark:text-emerald-200">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                   <div>
-                    <p className="font-bold text-sm">Duty Status: Currently Clocked In</p>
-                    <p className="text-xs text-emerald-700 mt-0.5">
-                      Punch Time: <strong className="font-bold">{userAttendance?.clockIn}</strong> ({userAttendance?.punchLocationName || 'Hospital Biometric'})
+                    <p className="font-semibold text-sm">Duty Status: Currently Clocked In</p>
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
+                      Punch Time: <strong className="font-semibold">{userAttendance?.clockIn}</strong> (
+                      {userAttendance?.punchLocationName || 'Hospital Biometric'})
                     </p>
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-emerald-200/60 flex items-center justify-between">
-                  <span className="text-xs text-emerald-700">
+                <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-900 flex items-center justify-between">
+                  <span className="text-xs text-emerald-700 dark:text-emerald-400">
                     Ready to conclude duty for date {todayStr}?
                   </span>
                   <button
                     onClick={handleClockOut}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg text-xs shadow-xs transition-colors"
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-medium rounded text-xs transition-colors"
                   >
                     Confirm Clock Out of Duty
                   </button>
                 </div>
               </div>
             ) : (
-              /* If Clocking In: Show Premises Mode Selection */
               <div className="space-y-3">
-                <label className="block font-bold text-slate-800 uppercase tracking-wide text-[11px]">
+                <label className="block font-medium text-zinc-700 dark:text-zinc-300 text-sm">
                   Select Duty Attendance Punch Location *
                 </label>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  {/* Mode 1: Inside Hospital Premises */}
+                <div className="grid grid-cols-2 gap-3">
                   <div
                     onClick={() => {
                       setPunchMode('inside');
                       setPunchResult(null);
                     }}
-                    className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                    className={`p-3 rounded-md border cursor-pointer transition-all ${
                       punchMode === 'inside'
-                        ? 'border-emerald-500 bg-emerald-50/50 shadow-xs'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/30'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-300 dark:hover:border-zinc-700'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                        <Building2 className="w-4 h-4 text-emerald-600" />
+                      <span className="font-medium text-xs text-zinc-900 dark:text-white flex items-center gap-1.5">
+                        <Building2 className="w-4 h-4 text-emerald-500" />
                         Inside Premises
                       </span>
-                      {punchMode === 'inside' && <Check className="w-4 h-4 text-emerald-600" />}
+                      {punchMode === 'inside' && <Check className="w-4 h-4 text-blue-500" />}
                     </div>
-                    <p className="text-[10px] text-slate-500 mt-1">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                       Hospital Campus Biometric Terminal, IP WiFi network & On-Site wards.
                     </p>
                   </div>
 
-                  {/* Mode 2: Outside Premises */}
                   <div
                     onClick={() => {
                       setPunchMode('outside');
                       setPunchResult(null);
                     }}
-                    className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                    className={`p-3 rounded-md border cursor-pointer transition-all ${
                       punchMode === 'outside'
-                        ? 'border-sky-500 bg-sky-50/50 shadow-xs'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/30'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-300 dark:hover:border-zinc-700'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-sky-600" />
+                      <span className="font-medium text-xs text-zinc-900 dark:text-white flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4 text-blue-500" />
                         Outside Premises
                       </span>
-                      {punchMode === 'outside' && <Check className="w-4 h-4 text-sky-600" />}
+                      {punchMode === 'outside' && <Check className="w-4 h-4 text-blue-500" />}
                     </div>
-                    <p className="text-[10px] text-slate-500 mt-1">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                       Field Emergency trauma call, Tele-consultation, Ambulance, or Home-care OD.
                     </p>
                   </div>
                 </div>
 
-                {/* Validation Message: If Attendance Not Required or Privilege Check Fails */}
                 {!isModeAllowed && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md text-xs text-rose-800 dark:text-rose-300 flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-bold">
-                        {!isAttendanceRequired ? 'Duty Punch Not Required / Not Allowed' : 'Attendance Permission Denied'}
-                      </p>
-                      <p className="text-[11px] text-rose-700 mt-0.5">
+                      <p className="font-medium">
                         {!isAttendanceRequired
-                          ? `Your staff profile is set to Attendance Required = NO. Duty punch is not required or allowed for this account. If you need to punch attendance, ask your Administrator or HR to enable Attendance Required in Master Users.`
+                          ? 'Duty Punch Not Required / Not Allowed'
+                          : 'Attendance Permission Denied'}
+                      </p>
+                      <p className="text-[11px] text-rose-700 dark:text-rose-400 mt-0.5">
+                        {!isAttendanceRequired
+                          ? 'Your staff profile is set to Attendance Required = NO. Duty punch is not required or allowed for this account. If you need to punch attendance, ask your Administrator or HR to enable Attendance Required in Master Users.'
                           : punchMode === 'outside'
-                          ? `Your staff profile is restricted to Inside Premises attendance only. You are not authorized to mark attendance from outside premises. Please ask HR or Administrator to update premises privileges in Master Users.`
-                          : `Your staff profile is configured for Outside Premises / Field attendance only.`}
+                          ? 'Your staff profile is restricted to Inside Premises attendance only. You are not authorized to mark attendance from outside premises. Please ask HR or Administrator to update premises privileges in Master Users.'
+                          : 'Your staff profile is configured for Outside Premises / Field attendance only.'}
                       </p>
                     </div>
                   </div>
                 )}
 
-                {/* Additional punch details */}
                 {punchMode === 'outside' && isModeAllowed && (
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
+                    <label className="block text-sm mb-1 text-zinc-700 dark:text-zinc-300">
                       Remote Location / Incident Site *
                     </label>
                     <input
@@ -437,13 +496,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                       placeholder="e.g. Indiranagar Trauma Incident / Off-Campus Clinic"
                       value={punchLocationName}
                       onChange={(e) => setPunchLocationName(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs font-medium"
+                      className="w-full px-3 py-2 rounded dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-200 text-sm"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label className="block text-sm mb-1 text-zinc-700 dark:text-zinc-300">
                     Punch Duty Remarks / Notes (Optional)
                   </label>
                   <input
@@ -451,34 +510,32 @@ export const Navbar: React.FC<NavbarProps> = ({
                     placeholder="e.g. Regular morning clinical shift / Emergency standby"
                     value={punchRemarks}
                     onChange={(e) => setPunchRemarks(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                    className="w-full px-3 py-2 rounded dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-200 text-sm"
                   />
                 </div>
 
-                {/* Punch Result Toast */}
                 {punchResult && (
                   <div
-                    className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                    className={`p-3 rounded-md border text-xs flex items-center gap-2 ${
                       punchResult.success
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold'
-                        : 'bg-rose-50 border-rose-200 text-rose-800 font-bold'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 font-medium'
+                        : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300 font-medium'
                     }`}
                   >
                     {punchResult.success ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
                     ) : (
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <AlertCircle className="w-4 h-4 shrink-0" />
                     )}
                     <span>{punchResult.message}</span>
                   </div>
                 )}
 
-                {/* Action Buttons */}
-                <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2.5 text-sm">
                   <button
                     type="button"
                     onClick={() => setAttendanceModalOpen(false)}
-                    className="px-4 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 hover:bg-slate-50"
+                    className="px-4 py-2 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                   >
                     Close
                   </button>
@@ -486,7 +543,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     disabled={!isModeAllowed}
                     onClick={handlePunchClockIn}
-                    className="px-6 py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-lg shadow-sm flex items-center gap-1.5 transition-all"
+                    className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded flex items-center gap-1.5 transition-opacity"
                   >
                     <Clock className="w-4 h-4" />
                     Confirm Attendance Punch

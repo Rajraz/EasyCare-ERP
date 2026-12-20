@@ -16,6 +16,7 @@ import { WardsView } from './components/wards/WardsView';
 import { HrmView } from './components/hrm/HrmView';
 import { DoctorView } from './components/doctor/DoctorView';
 import { PharmacyView } from './components/pharmacy/PharmacyView';
+import { PharmacyProcurementView } from './components/pharmacy/PharmacyProcurementView';
 import { LaboratoryView } from './components/laboratory/LaboratoryView';
 import { BillingView } from './components/billing/BillingView';
 import { FinanceView } from './components/finance/FinanceView';
@@ -75,7 +76,8 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const isAllowed = hasAccess(activeModule);
+  const procurementSection = activeModule === 'pharmacy_po' ? 'po' : activeModule === 'pharmacy_grn' ? 'grn' : activeModule === 'pharmacy_clearance' ? 'clearance' : null;
+  const isAllowed = hasAccess(procurementSection ? 'pharmacy' : activeModule);
 
   return (
     <div className="flex h-screen overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans">
@@ -126,6 +128,7 @@ const AppContent: React.FC = () => {
                 {activeModule === 'hrm' && <HrmView />}
                 {activeModule === 'doctor' && <DoctorView />}
                 {activeModule === 'pharmacy' && <PharmacyView />}
+                {procurementSection && <PharmacyProcurementView key={procurementSection} section={procurementSection} />}
                 {activeModule === 'laboratory' && <LaboratoryView />}
                 {activeModule === 'billing' && <BillingView />}
                 {activeModule === 'finance' && <FinanceView />}

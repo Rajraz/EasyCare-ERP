@@ -343,6 +343,7 @@ export interface Prescription {
 }
 
 export interface PharmacyBillItem {
+  frequency?: string;
   pharmacyItemId: string;
   medicineName: string;
   batchNumber: string;
@@ -486,6 +487,7 @@ export interface OperationTheatreSchedule {
 
 export type PurchaseOrderStatus =
   | 'draft'
+  | 'pending_approval'
   | 'approved'
   | 'partially_received'
   | 'completed'
@@ -522,6 +524,7 @@ export interface PurchaseOrder {
   status: PurchaseOrderStatus;
   createdBy: string;
   approvedBy?: string;
+  approvedAt?: string;
   createdAt: string;
 }
 
@@ -545,6 +548,7 @@ export interface GrnItem {
 }
 
 export interface GoodsReceiptNote {
+  supplierInvoicePhoto?: string;
   id: string;
   grnNumber: string;
   poId?: string;
@@ -624,6 +628,9 @@ export interface PurchaseBillPayment {
 }
 
 export interface PurchaseBill {
+  supplierInvoicePhoto?: string;
+  requiresLedgerPosting?: boolean;
+  supplierLedgerPostedAt?: string;
   id: string;
   billNumber: string; // BILL-2026-088
   vendorInvoiceNo: string; // INV-CIP-88412

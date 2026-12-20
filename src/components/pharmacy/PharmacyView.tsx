@@ -1,3 +1,4 @@
+import { showsMedicineFrequency } from '../../lib/medicineForm';
 import React, { useState } from 'react';
 import {
   Pill,
@@ -24,6 +25,8 @@ import {
   ShieldCheck,
   Clock,
   Sparkles,
+  Eye,
+  Stethoscope,
 } from 'lucide-react';
 import Button from '@mui/material/Button';
 import Tabs from '@mui/material/Tabs';
@@ -38,7 +41,10 @@ import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { StatCard } from '../common/StatCard';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
 import { formatCurrency, formatDate } from '../../lib/utils';
+
+const frequencyOptions = ['1-0-0', '0-0-1', '1-0-1', '1-1-1', '1-1-1-1', 'SOS'];
 
 export const PharmacyView: React.FC = () => {
   const {
@@ -50,16 +56,41 @@ export const PharmacyView: React.FC = () => {
     pharmacyBills,
     createPharmacyBill,
     patients,
+    staff,
     hospitalProfile,
   } = useHospital();
   const { showNotification } = useNotification();
 
   const [activeTab, setActiveTab] = useState<'prescriptions' | 'billing' | 'history' | 'inventory'>('prescriptions');
   const [searchTerm, setSearchTerm] = useState('');
-  const [rxFilter, setRxFilter] = useState<'All' | 'Pending' | 'Completed'>('All');
+  const [rxFilter, setRxFilter] = useState<'Pending' | 'Completed'>('Pending');
+  const [rxSearchTerm, setRxSearchTerm] = useState('');
+  const [previewPhoto, setPreviewPhoto] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
   const [selectedRxDetails, setSelectedRxDetails] = useState<Prescription | null>(null);
   const [isAddItemModalOpen, setIsAddItemModalOpen] = useState(false);
   const [selectedInvoiceToPrint, setSelectedInvoiceToPrint] = useState<PharmacyBill | null>(null);
+
+  const printPharmacyInvoice = () => {
+    const invoice = document.getElementById('pharmacy-invoice-content');
+    if (!invoice) return;
+    const sheet = document.createElement('div');
+    sheet.id = 'pharmacy-print-sheet';
+    const copy = invoice.cloneNode(true) as HTMLElement;
+    copy.removeAttribute('id');
+    copy.querySelectorAll('[data-invoice-actions]').forEach(el => el.remove());
+    sheet.appendChild(copy);
+    document.body.appendChild(sheet);
+    document.body.classList.add('printing-pharmacy-invoice');
+    const cleanup = () => {
+      sheet.remove();
+      document.body.classList.remove('printing-pharmacy-invoice');
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+    try { window.print(); } finally {
+      window.removeEventListener('afterprint', cleanup);
+      cleanup();
+    }
+  };
 
   // Delivery & Payment Fulfillment Modal State (For Doctor Prescriptions)
   const [selectedRxForDelivery, setSelectedRxForDelivery] = useState<Prescription | null>(null);
@@ -73,31 +104,22 @@ export const PharmacyView: React.FC = () => {
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [doctorName, setDoctorName] = useState('Dr. Rajesh Sharma, MD, DM');
+  const [doctorName, setDoctorName] = useState('');
+  const [selectedDoctorId, setSelectedDoctorId] = useState('');
   const [paymentMode, setPaymentMode] = useState<'UPI / QR Code' | 'Cash' | 'Debit/Credit Card'>('UPI / QR Code');
   const [indivCashTendered, setIndivCashTendered] = useState<number | ''>('');
   const [indivUpiRef, setIndivUpiRef] = useState('UPI/POS/' + Math.floor(100000 + Math.random() * 900000));
 
   // Billing Line Items
-  const [billingItems, setBillingItems] = useState<
-    {
-      pharmacyItemId: string;
-      medicineName: string;
-      batchNumber: string;
-      expiryDate: string;
-      hsnCode: string;
-      quantity: number;
-      unitPrice: number;
-      discountPercent: number;
-      cgstPercent: number;
-      sgstPercent: number;
-      totalPrice: number;
-    }[]
-  >([]);
+  const [billingItems, setBillingItems] = useState<PharmacyBillItem[]>([]);
 
   // Item Selector State for Bill
   const [selectedMedId, setSelectedMedId] = useState('');
   const [itemQty, setItemQty] = useState(1);
+  const [itemFrequency, setItemFrequency] = useState('');
+  const [isMedicineModalOpen, setIsMedicineModalOpen] = useState(false);
+  const showItemFrequency = showsMedicineFrequency(pharmacyItems.find(m => m.id === selectedMedId));
+  const showRowFrequency = (id: string) => showsMedicineFrequency(pharmacyItems.find(m => m.id === id));
   const [itemDiscount, setItemDiscount] = useState(5); // default 5% discount
 
   // New Drug Form State
@@ -147,6 +169,7 @@ export const PharmacyView: React.FC = () => {
       expiryDate: med.expiryDate,
       hsnCode: med.hsnCode || '3004',
       quantity: itemQty,
+      frequency: showItemFrequency ? itemFrequency : '',
       unitPrice: med.unitPrice,
       discountPercent: itemDiscount,
       cgstPercent: 2.5,
@@ -157,6 +180,8 @@ export const PharmacyView: React.FC = () => {
     setBillingItems([...billingItems, newItem]);
     setSelectedMedId('');
     setItemQty(1);
+    setItemFrequency('');
+    setIsMedicineModalOpen(false);
     showNotification(`Added ${med.name} (Qty: ${itemQty}) to bill cart`, 'info');
   };
 
@@ -190,12 +215,18 @@ export const PharmacyView: React.FC = () => {
       return;
     }
 
+    const selectedDoctor = staff.find(member => member.id === selectedDoctorId && member.role === 'doctor' && member.isActive);
+    if (patientType !== 'Walk-in' && (!selectedPatientId || !selectedDoctor)) {
+      showNotification('Select a hospital patient and doctor before submitting.', 'info');
+      return;
+    }
+
     const newBill = createPharmacyBill({
       patientType,
       patientName: customerName,
       patientPhone: customerPhone,
       patientMrn: selectedPatientId ? patients.find((p) => p.id === selectedPatientId)?.mrn : undefined,
-      doctorName,
+      doctorName: patientType === 'Walk-in' ? doctorName.trim() : selectedDoctor!.firstName + ' ' + selectedDoctor!.lastName,
       items: billingItems,
       subtotal: billSubtotal,
       discountAmount: billDiscount,
@@ -212,6 +243,8 @@ export const PharmacyView: React.FC = () => {
     setCustomerName('');
     setCustomerPhone('');
     setSelectedPatientId('');
+    setSelectedDoctorId('');
+    setDoctorName('');
     setSelectedInvoiceToPrint(newBill);
     showNotification(`Generated GST Tax Invoice ${newBill.billNumber} for ${customerName}!`, 'success');
   };
@@ -339,6 +372,33 @@ export const PharmacyView: React.FC = () => {
 
   const lowStockCount = pharmacyItems.filter((i) => i.stockQuantity <= i.reorderLevel).length;
   const pendingRxCount = prescriptions.filter((p) => !p.isDispensed).length;
+  const completedRxCount = prescriptions.length - pendingRxCount;
+
+  const getServiceFeesTotal = (rx: Prescription) =>
+    Object.values(rx.serviceFees || {}).reduce((sum, fee) => sum + (fee || 0), 0);
+
+  const getServiceFeeEntries = (fees?: Prescription['serviceFees']) =>
+    (
+      [
+        ['Consultation Fee', fees?.consultation],
+        ['Dressing Fee', fees?.dressing],
+        ['Procedure Fee', fees?.procedure],
+        ['Other Fee', fees?.other],
+      ] as const
+    ).filter(([, amount]) => (amount || 0) > 0);
+
+  const filteredPrescriptions = prescriptions.filter((rx) => {
+    const matchesTab = rxFilter === 'Completed' ? rx.isDispensed : !rx.isDispensed;
+    if (!matchesTab) return false;
+    const q = rxSearchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      rx.patientName.toLowerCase().includes(q) ||
+      rx.patientMrn.toLowerCase().includes(q) ||
+      rx.doctorName.toLowerCase().includes(q) ||
+      rx.diagnosis.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6 font-sans">
@@ -474,9 +534,9 @@ export const PharmacyView: React.FC = () => {
       {/* Tab 1: Individual Medicine Billing (GST Invoice) */}
       {activeTab === 'billing' && (
         <form onSubmit={handleGenerateIndividualBill} className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-6">
             {/* Left 2 Cols: Patient Info & Medicine Entry */}
-            <div className="lg:col-span-2 space-y-6">
+            <div className="space-y-6">
               {/* Customer / Patient Selection Box */}
               <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 px-5 py-3.5">
@@ -491,6 +551,8 @@ export const PharmacyView: React.FC = () => {
                         key={t}
                         onClick={() => {
                           setPatientType(t);
+                          setDoctorName('');
+                          setSelectedDoctorId('');
                           if (t === 'Walk-in') setSelectedPatientId('');
                         }}
                         className={`px-3 py-1 rounded font-medium transition-colors ${
@@ -555,17 +617,22 @@ export const PharmacyView: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-                      Prescribed By Doctor <span className="text-rose-500">*</span>
+                    <label htmlFor="bill-doctor" className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                      Prescribed By Doctor {patientType === 'Walk-in' ? '(Optional)' : <span className="text-rose-500">*</span>}
                     </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Dr. Rajesh Sharma"
-                      value={doctorName}
-                      onChange={(e) => setDoctorName(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                    />
+                    {patientType === 'Walk-in' ? (
+                      <input id="bill-doctor" type="text" placeholder="Enter doctor name (optional)"
+                        value={doctorName} onChange={e => setDoctorName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm" />
+                    ) : (
+                      <select id="bill-doctor" required value={selectedDoctorId} onChange={e => setSelectedDoctorId(e.target.value)}
+                        className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm">
+                        <option value="">Select doctor</option>
+                        {staff.filter(member => member.role === 'doctor' && member.isActive).map(member => (
+                          <option key={member.id} value={member.id}>{member.firstName} {member.lastName}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </div>
               </div>
@@ -577,68 +644,13 @@ export const PharmacyView: React.FC = () => {
                     <Pill className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                     Add Medicines to Bill (HSN 3004 · 5% GST)
                   </h3>
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
-                    {formatDate(new Date().toISOString())}
-                  </span>
+                  <button type="button" onClick={() => { setSelectedMedId(''); setItemFrequency(''); setItemQty(1); setIsMedicineModalOpen(true); }}
+                    className="px-3 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center gap-1.5">
+                    <PlusCircle className="w-4 h-4" /> Add Medicine
+                  </button>
                 </div>
 
                 <div className="p-5 space-y-4">
-                {/* Add Row Controls */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
-                  <div className="sm:col-span-6">
-                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-                      Select Drug from Formulary <span className="text-rose-500">*</span>
-                    </label>
-                    <SearchableSelect
-                      value={selectedMedId}
-                      onChange={setSelectedMedId}
-                      placeholder="Search and choose medicine..."
-                      searchPlaceholder="Search brand or generic..."
-                      buttonClassName="py-2 text-xs"
-                      options={pharmacyItems.map((med) => ({
-                        value: med.id,
-                        label: med.name,
-                        sublabel: `Batch: ${med.batchNumber} · Exp: ${formatDate(med.expiryDate)} · MRP: ${formatCurrency(med.unitPrice)} (Stock: ${med.stockQuantity})`,
-                      }))}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">Qty *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={itemQty}
-                      onChange={(e) => setItemQty(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-center font-medium text-sm text-zinc-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">Discount %</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={itemDiscount}
-                      onChange={(e) => setItemDiscount(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-center font-medium text-sm text-blue-600 dark:text-blue-400 tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2 flex items-end">
-                    <button
-                      type="button"
-                      disabled={!selectedMedId}
-                      onClick={handleAddMedicineToBill}
-                      className="w-full py-2 px-3 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium text-xs transition-opacity inline-flex items-center justify-center gap-1.5"
-                    >
-                      <PlusCircle className="w-4 h-4" />
-                      Add Item
-                    </button>
-                  </div>
-                </div>
-
                 {/* Billing Table */}
                 <div className="border border-zinc-200 dark:border-zinc-800 rounded-md overflow-x-auto">
                   <table className="w-full text-left text-xs min-w-[650px]">
@@ -647,6 +659,7 @@ export const PharmacyView: React.FC = () => {
                         <th className="py-2.5 px-3">Medicine &amp; Form</th>
                         <th className="py-2.5 px-3">Batch &amp; Exp</th>
                         <th className="py-2.5 px-3">HSN</th>
+                        <th className="py-2.5 px-3">Frequency / SOS</th>
                         <th className="py-2.5 px-3">Qty</th>
                         <th className="py-2.5 px-3">MRP (₹)</th>
                         <th className="py-2.5 px-3">Disc %</th>
@@ -664,6 +677,16 @@ export const PharmacyView: React.FC = () => {
                               {item.batchNumber} | {formatDate(item.expiryDate)}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-zinc-500 dark:text-zinc-400">{item.hsnCode}</td>
+                            {showRowFrequency(item.pharmacyItemId) ? (
+                            <td className="py-2.5 px-3">
+                              <select aria-label={'Frequency for ' + item.medicineName} value={item.frequency || ''}
+                                onChange={(e) => setBillingItems(prev => prev.map((row, i) => i === idx ? { ...row, frequency: e.target.value } : row))}
+                                className="w-32 px-2 py-1 border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-900">
+                                <option value="">Select frequency</option>
+                                {frequencyOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                              </select>
+                            </td>
+                            ) : <td className="py-2.5 px-3 text-zinc-400">—</td>}
                             <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-200 tabular-nums">{item.quantity}</td>
                             <td className="py-2.5 px-3 tabular-nums">{formatCurrency(item.unitPrice)}</td>
                             <td className="py-2.5 px-3 text-blue-600 dark:text-blue-400 font-medium tabular-nums">{item.discountPercent}%</td>
@@ -686,8 +709,8 @@ export const PharmacyView: React.FC = () => {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={9} className="py-10 text-center text-zinc-500 dark:text-zinc-400">
-                            No medicines added yet. Select a drug above and click &ldquo;Add Item&rdquo;.
+                          <td colSpan={10} className="py-10 text-center text-zinc-500 dark:text-zinc-400">
+                            No medicines added yet. Click &ldquo;Add Medicine&rdquo; to select a medicine.
                           </td>
                         </tr>
                       )}
@@ -701,7 +724,7 @@ export const PharmacyView: React.FC = () => {
             {/* Right Column: Bill Summary & Checkout */}
             <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col justify-between">
               <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 px-5 py-3.5">
-                <h3 className="font-medium text-zinc-900 dark:text-white text-sm">GST Bill Summary</h3>
+                <h3 className="font-medium text-zinc-900 dark:text-white text-sm">Bill Summary</h3>
                 <Badge variant="info" size="sm">
                   {billingItems.length} items
                 </Badge>
@@ -898,7 +921,7 @@ export const PharmacyView: React.FC = () => {
                 className="w-full py-2.5 px-4 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition-opacity inline-flex items-center justify-center gap-2"
               >
                 <Printer className="w-4 h-4" />
-                Generate &amp; Print Pharmacy GST Bill
+                Submit &amp; Print Bill
               </button>
               </div>
             </div>
@@ -1115,111 +1138,451 @@ export const PharmacyView: React.FC = () => {
 
       {/* Doctor Prescriptions Desk */}
       {activeTab === 'prescriptions' && (
-        <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
-          <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800">
-            <h2 className="text-base font-semibold text-zinc-900 dark:text-white">Doctor Prescriptions Desk</h2>
-            <div className="flex flex-wrap gap-1" aria-label="Filter prescriptions">
-              {(['All', 'Pending', 'Completed'] as const).map((filter) => {
-                const count = filter === 'All' ? prescriptions.length : filter === 'Pending' ? pendingRxCount : prescriptions.length - pendingRxCount;
+        <div className="space-y-4">
+          {/* Sub-tabs (Pending / Completed) + Search Bar */}
+          <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              className="inline-flex p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start"
+              role="tablist"
+              aria-label="Prescription status tabs"
+            >
+              {(
+                [
+                  { id: 'Pending' as const, label: 'Pending', count: pendingRxCount, activeBadge: 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300' },
+                  { id: 'Completed' as const, label: 'Completed', count: completedRxCount, activeBadge: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' },
+                ] as const
+              ).map((tab) => {
+                const isActive = rxFilter === tab.id;
                 return (
-                  <button key={filter} type="button" aria-pressed={rxFilter === filter}
-                    onClick={() => setRxFilter(filter)}
-                    className={`px-3 py-1.5 rounded-md text-sm font-medium ${rxFilter === filter ? 'bg-blue-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'}`}>
-                    {filter} ({count})
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setRxFilter(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors ${
+                      isActive
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[11px] px-1.5 py-0.5 rounded tabular-nums leading-none ${
+                        isActive ? tab.activeBadge : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
                   </button>
                 );
               })}
             </div>
+
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search patient, MRN, doctor or diagnosis..."
+                value={rxSearchTerm}
+                onChange={(e) => setRxSearchTerm(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-600 dark:text-zinc-400">
-                <tr>{['Patient', 'Doctor', 'Date', 'Diagnosis', 'Status', 'Details'].map((heading) =>
-                  <th key={heading} className="px-4 py-3 font-medium">{heading}</th>
-                )}</tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                {prescriptions.filter((rx) => rxFilter === 'All' || (rxFilter === 'Completed' ? rx.isDispensed : !rx.isDispensed)).map((rx) => (
-                  <tr key={rx.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900 cursor-pointer" onClick={() => setSelectedRxDetails(rx)}>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-zinc-900 dark:text-white">{rx.patientName}</div>
-                      <div className="text-xs text-zinc-500">{rx.patientMrn}</div>
-                    </td>
-                    <td className="px-4 py-3">{rx.doctorName}</td>
-                    <td className="px-4 py-3 whitespace-nowrap">{formatDate(rx.date)}</td>
-                    <td className="px-4 py-3">{rx.diagnosis}</td>
-                    <td className="px-4 py-3"><Badge variant={rx.isDispensed ? 'success' : 'warning'} size="sm">
-                      {rx.isDispensed ? 'Completed' : 'Pending'}
-                    </Badge></td>
-                    <td className="px-4 py-3">
-                      <button type="button" onClick={(e) => { e.stopPropagation(); setSelectedRxDetails(rx); }}
-                        className="text-blue-600 dark:text-blue-400 font-medium hover:underline">View details</button>
-                    </td>
+
+          {/* List-wise Table with S.No & Frozen Sticky Header */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+              <h3 className="font-medium text-zinc-900 dark:text-white text-sm flex items-center gap-2">
+                <Stethoscope className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                {rxFilter === 'Pending' ? 'Pending Prescriptions' : 'Completed & Dispensed Prescriptions'}
+              </h3>
+              <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                {filteredPrescriptions.length} record{filteredPrescriptions.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="overflow-auto max-h-[calc(100vh-360px)] min-h-[260px]">
+              <table className="w-full text-left text-xs min-w-[920px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
+                  <tr>
+                    <th className="py-3 px-4 w-14 text-center">S.No</th>
+                    <th className="py-3 px-4">Patient</th>
+                    <th className="py-3 px-4">Doctor</th>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Diagnosis</th>
+                    <th className="py-3 px-4 text-center">Items</th>
+                    <th className="py-3 px-4 text-right">Doctor Fees</th>
+                    <th className="py-3 px-4 text-right">Total (₹)</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
                   </tr>
-                ))}
-                {!prescriptions.some((rx) => rxFilter === 'All' || (rxFilter === 'Completed' ? rx.isDispensed : !rx.isDispensed)) && (
-                  <tr><td colSpan={6} className="px-4 py-12 text-center text-zinc-500">No prescriptions found.</td></tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {filteredPrescriptions.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-14 px-4 text-center">
+                        <Pill className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                          {rxFilter === 'Pending'
+                            ? 'No pending doctor prescriptions awaiting fulfillment.'
+                            : 'No completed prescriptions match your search.'}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPrescriptions.map((rx, idx) => {
+                      const pat = patients.find((p) => p.id === rx.patientId || p.mrn === rx.patientMrn);
+                      const doctorFees = getServiceFeesTotal(rx);
+                      const linkedBill = rx.billId ? pharmacyBills.find((b) => b.id === rx.billId) : undefined;
+                      const calc = getRxBillDetails(rx);
+                      const displayTotal = linkedBill ? linkedBill.netTotal : calc.netTotal;
+
+                      return (
+                        <tr
+                          key={rx.id}
+                          onClick={() => setSelectedRxDetails(rx)}
+                          className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer"
+                        >
+                          <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2.5">
+                              {pat?.photoUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewPhoto({
+                                      url: pat.photoUrl!,
+                                      title: rx.patientName,
+                                      subtitle: rx.patientMrn,
+                                    });
+                                  }}
+                                  className="w-8 h-8 rounded-full overflow-hidden border border-zinc-200 dark:border-zinc-700 shrink-0 hover:ring-2 hover:ring-blue-500 transition-all"
+                                  title="Preview photo"
+                                >
+                                  <img src={pat.photoUrl} alt={rx.patientName} className="w-full h-full object-cover" />
+                                </button>
+                              ) : (
+                                <div className="w-8 h-8 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 flex items-center justify-center text-[11px] font-semibold shrink-0">
+                                  {rx.patientName
+                                    .split(' ')
+                                    .map((w) => w[0])
+                                    .slice(0, 2)
+                                    .join('')
+                                    .toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="font-medium text-zinc-900 dark:text-white text-sm truncate">{rx.patientName}</p>
+                                <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">{rx.patientMrn}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-zinc-700 dark:text-zinc-300">{rx.doctorName}</td>
+                          <td className="py-3.5 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
+                            {formatDate(rx.date)}
+                          </td>
+                          <td className="py-3.5 px-4 text-zinc-700 dark:text-zinc-300 max-w-[200px] truncate" title={rx.diagnosis}>
+                            {rx.diagnosis}
+                          </td>
+                          <td className="py-3.5 px-4 text-center tabular-nums">
+                            <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
+                              {rx.items.length}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right tabular-nums">
+                            {doctorFees > 0 ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 font-medium">
+                                {formatCurrency(doctorFees)}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-400 dark:text-zinc-600">—</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums">
+                            {formatCurrency(displayTotal)}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <Badge variant={rx.isDispensed ? 'success' : 'warning'} size="sm">
+                              {rx.isDispensed ? 'Completed' : 'Pending'}
+                            </Badge>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedRxDetails(rx)}
+                                className="px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                Details
+                              </button>
+                              {!rx.isDispensed ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedRxForDelivery(rx);
+                                    setRxCashTendered('');
+                                    setRxDiscountPercent(0);
+                                  }}
+                                  className="px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium transition-opacity"
+                                >
+                                  Fulfill
+                                </button>
+                              ) : (
+                                linkedBill && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedInvoiceToPrint(linkedBill)}
+                                    className="px-2.5 py-1.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    Bill
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {selectedRxDetails && (
-        <Modal isOpen onClose={() => setSelectedRxDetails(null)} title="Prescription Details"
-          subtitle={`${selectedRxDetails.patientName} · ${selectedRxDetails.patientMrn}`} maxWidth="2xl">
-          <div className="space-y-4 text-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <p><span className="text-zinc-500">Doctor</span><br />{selectedRxDetails.doctorName}</p>
-              <p><span className="text-zinc-500">Date</span><br />{formatDate(selectedRxDetails.date)}</p>
-              <p><span className="text-zinc-500">Diagnosis</span><br />{selectedRxDetails.diagnosis}</p>
-              <p><span className="text-zinc-500">Status</span><br />{selectedRxDetails.isDispensed ? 'Completed' : 'Pending'}</p>
-            </div>
-            <h3 className="font-semibold">Prescribed medicines</h3>
-            <div className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-zinc-100 dark:bg-zinc-900 text-xs text-zinc-600 dark:text-zinc-400">
-                  <tr>{['Medicine name', 'SOS / Frequency', 'Qty', 'Food timing'].map(label =>
-                    <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                  {selectedRxDetails.items.map((item, index) => (
-                    <tr key={index}>
-                      <td className="px-3 py-3">
-                        <p className="font-semibold">{item.medicineName}</p>
-                        <p className="text-xs text-zinc-500">{item.dosage} · {item.durationDays} days</p>
-                        {item.instructions && <p className="text-xs text-zinc-500">{item.instructions}</p>}
-                      </td>
-                      <td className="px-3 py-3">{item.frequency}</td>
-                      <td className="px-3 py-3">{item.quantity}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">{item.mealTiming || 'Not specified'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!selectedRxDetails.isDispensed ? (
-              <button type="button" onClick={() => {
-                setSelectedRxForDelivery(selectedRxDetails);
-                setSelectedRxDetails(null);
-                setRxCashTendered('');
-                setRxDiscountPercent(0);
-              }} className="px-4 py-2 rounded-md bg-blue-600 text-white font-medium">
-                Next
-              </button>
-            ) : selectedRxDetails.billId && (
-              <button type="button" onClick={() => {
-                const bill = pharmacyBills.find((b) => b.id === selectedRxDetails.billId);
-                if (bill) { setSelectedRxDetails(null); setSelectedInvoiceToPrint(bill); }
-                else showNotification('Bill not found.', 'info');
-              }} className="px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700">View Bill</button>
-            )}
-          </div>
-        </Modal>
-      )}
+      {/* Modal: Prescription Details */}
+      {selectedRxDetails && (() => {
+        const detailCalc = getRxBillDetails(selectedRxDetails);
+        const detailFees = getServiceFeeEntries(selectedRxDetails.serviceFees);
+        const linkedBill = selectedRxDetails.billId
+          ? pharmacyBills.find((b) => b.id === selectedRxDetails.billId)
+          : undefined;
 
-      {/* Modal: Fulfill Prescription & Collect Payment */}
+        return (
+          <Modal
+            isOpen
+            onClose={() => setSelectedRxDetails(null)}
+            title="Prescription Details"
+            subtitle={`${selectedRxDetails.patientName} · ${selectedRxDetails.patientMrn}`}
+            maxWidth="2xl"
+          >
+            <div className="space-y-4 text-xs font-sans">
+              {/* Patient & Doctor Meta Card */}
+              <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Doctor</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxDetails.doctorName}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Date</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">{formatDate(selectedRxDetails.date)}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Diagnosis</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxDetails.diagnosis}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Status</span>
+                  <div className="mt-0.5">
+                    <Badge variant={selectedRxDetails.isDispensed ? 'success' : 'warning'} size="sm">
+                      {selectedRxDetails.isDispensed ? 'Completed' : 'Pending'}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              {/* Prescribed Medicines Card */}
+              <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                <div className="px-4 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+                  <h3 className="font-medium text-zinc-900 dark:text-white text-xs flex items-center gap-1.5">
+                    <Pill className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    Prescribed Medicines ({selectedRxDetails.items.length})
+                  </h3>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">HSN 3004</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs min-w-[540px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                      <tr>
+                        <th className="px-3 py-2.5 w-12 text-center">S.No</th>
+                        <th className="px-3 py-2.5">Medicine</th>
+                        <th className="px-3 py-2.5">SOS / Frequency</th>
+                        <th className="px-3 py-2.5">Food Timing</th>
+                        <th className="px-3 py-2.5 text-center">Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {selectedRxDetails.items.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-6 text-center text-zinc-500 dark:text-zinc-400">
+                            No medicines prescribed — doctor consultation / service fees only.
+                          </td>
+                        </tr>
+                      ) : (
+                        selectedRxDetails.items.map((item, index) => (
+                          <tr key={index} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                            <td className="px-3 py-2.5 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{index + 1}</td>
+                            <td className="px-3 py-2.5">
+                              <p className="font-medium text-zinc-900 dark:text-white">{item.medicineName}</p>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {item.dosage} · {item.durationDays} days
+                              </p>
+                              {item.instructions && (
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{item.instructions}</p>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {showRowFrequency(item.pharmacyItemId) && item.frequency ? (
+                                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300">
+                                  {item.frequency}
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 whitespace-nowrap text-zinc-700 dark:text-zinc-300">
+                              {item.mealTiming || 'Not specified'}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-semibold text-zinc-900 dark:text-white tabular-nums">
+                              {item.quantity}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Charges & Doctor Service Fees Breakdown */}
+              <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-2">
+                <h4 className="font-medium text-zinc-900 dark:text-white text-xs pb-2 border-b border-zinc-200 dark:border-zinc-800">
+                  Bill &amp; Doctor Fee Summary
+                </h4>
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                  <span>Medicines Subtotal (MRP)</span>
+                  <span className="font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">
+                    {formatCurrency(linkedBill ? linkedBill.subtotal : detailCalc.subtotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                  <span>GST (CGST 2.5% + SGST 2.5%)</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(linkedBill ? linkedBill.totalGstAmount : detailCalc.totalGstAmount)}
+                  </span>
+                </div>
+                {detailFees.map(([label, amount]) => (
+                  <div key={label} className="flex justify-between text-blue-700 dark:text-blue-300 font-medium">
+                    <span>{label}</span>
+                    <span className="tabular-nums">{formatCurrency(amount || 0)}</span>
+                  </div>
+                ))}
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-sm">
+                  <span className="font-semibold text-zinc-900 dark:text-white">
+                    {selectedRxDetails.isDispensed ? 'Total Paid' : 'Estimated Total Payable'}
+                  </span>
+                  <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                    {formatCurrency(linkedBill ? linkedBill.netTotal : detailCalc.netTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRxDetails(null)}
+                  className="px-4 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-sm font-medium transition-colors"
+                >
+                  Close
+                </button>
+                {!selectedRxDetails.isDispensed ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedRxForDelivery(selectedRxDetails);
+                      setSelectedRxDetails(null);
+                      setRxCashTendered('');
+                      setRxDiscountPercent(0);
+                    }}
+                    className="px-4 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium transition-opacity"
+                  >
+                    Fulfill &amp; Collect Payment
+                  </button>
+                ) : (
+                  linkedBill && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRxDetails(null);
+                        setSelectedInvoiceToPrint(linkedBill);
+                      }}
+                      className="px-4 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center gap-1.5 transition-opacity"
+                    >
+                      <Printer className="w-4 h-4" />
+                      View GST Bill
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      <Modal isOpen={isMedicineModalOpen} onClose={() => setIsMedicineModalOpen(false)}
+        title="Add Medicine" subtitle="Select a medicine and enter bill details." maxWidth="lg">
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="block text-sm font-medium" htmlFor="bill-medicine">Select Medicine</label>
+            <select id="bill-medicine" value={selectedMedId}
+              onChange={e => { setSelectedMedId(e.target.value); setItemFrequency(''); }}
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm">
+              <option value="">Choose medicine</option>
+              {pharmacyItems.map(m => (
+                <option key={m.id} value={m.id}>{m.name} · {m.batchNumber} · {formatCurrency(m.unitPrice)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {showItemFrequency && <div>
+              <label className="block text-xs font-medium mb-1.5">Frequency / SOS</label>
+              <select value={itemFrequency} onChange={e => setItemFrequency(e.target.value)}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm">
+                <option value="">Select frequency</option>
+                {frequencyOptions.map(option => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>}
+            <div>
+              <label className="block text-xs font-medium mb-1.5">Quantity</label>
+              <input type="number" min={1} value={itemQty} onChange={e => setItemQty(Number(e.target.value))}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1.5">Discount %</label>
+              <input type="number" min={0} max={100} value={itemDiscount} onChange={e => setItemDiscount(Number(e.target.value))}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-zinc-200 dark:border-zinc-800 pt-3">
+            <button type="button" onClick={() => setIsMedicineModalOpen(false)}
+              className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm">Cancel</button>
+            <button type="button" disabled={!selectedMedId || itemQty < 1 || itemDiscount < 0 || itemDiscount > 100}
+              onClick={handleAddMedicineToBill}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-md text-sm font-medium">Add Medicine</button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal: Fulfill Prescription & Collect Payment (Add Patient UI style) */}
       {selectedRxForDelivery && (
         <Modal
           isOpen={Boolean(selectedRxForDelivery)}
@@ -1230,107 +1593,197 @@ export const PharmacyView: React.FC = () => {
         >
           {(() => {
             const rxCalc = getRxBillDetails(selectedRxForDelivery);
+            const feeEntries = getServiceFeeEntries(selectedRxForDelivery.serviceFees);
 
             return (
               <div className="space-y-4 text-xs font-sans">
-                {/* Meta Header */}
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {/* Patient / Doctor / Diagnosis Meta Card */}
+                <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold">Patient</span>
-                    <p className="font-bold text-slate-900">{selectedRxForDelivery.patientName}</p>
-                    <p className="font-mono text-[10px] text-slate-500">{selectedRxForDelivery.patientMrn}</p>
+                    <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">
+                      Patient
+                    </span>
+                    <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxForDelivery.patientName}</p>
+                    <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">{selectedRxForDelivery.patientMrn}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold">Prescribed By</span>
-                    <p className="font-bold text-slate-900">{selectedRxForDelivery.doctorName}</p>
-                    <p className="text-[10px] text-slate-500">OPD Consultation</p>
+                    <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">
+                      Prescribed By
+                    </span>
+                    <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxForDelivery.doctorName}</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">OPD Consultation</p>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold">Diagnosis</span>
-                    <p className="font-bold text-slate-800 truncate">{selectedRxForDelivery.diagnosis}</p>
-                    <p className="text-[10px] text-slate-500">Date: {selectedRxForDelivery.date}</p>
+                    <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">
+                      Diagnosis
+                    </span>
+                    <p className="font-medium text-zinc-900 dark:text-white truncate mt-0.5" title={selectedRxForDelivery.diagnosis}>
+                      {selectedRxForDelivery.diagnosis}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      Date: {formatDate(selectedRxForDelivery.date)}
+                    </p>
                   </div>
                 </div>
 
-                {/* Prescribed Items & Stock Status */}
-                <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                  <div className="p-2.5 bg-slate-100 font-bold text-slate-700 flex justify-between items-center text-[11px] min-w-[550px]">
-                    <span>Medicines to Deliver & Dispense ({selectedRxForDelivery.items.length} items)</span>
-                    <span className="text-slate-500 font-normal">HSN Code: 3004 (Medicaments)</span>
+                {/* Prescribed Items & Stock Status Card */}
+                <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                  <div className="px-4 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-zinc-900 dark:text-white flex items-center gap-1.5">
+                      <Pill className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      Medicines to Deliver &amp; Dispense ({selectedRxForDelivery.items.length} items)
+                    </span>
+                    <span className="text-zinc-500 dark:text-zinc-400">HSN Code: 3004</span>
                   </div>
-                  <table className="w-full text-left text-xs min-w-[550px]">
-                    <thead className="bg-slate-50 text-[10px] font-bold text-slate-500 border-b border-slate-200">
-                      <tr>
-                        <th className="py-2 px-3">Medicine & Dosage</th>
-                        <th className="py-2 px-3">Frequency</th>
-                        <th className="py-2 px-3">Meal Timing</th>
-                        <th className="py-2 px-3 text-center">Qty</th>
-                        <th className="py-2 px-3 text-right">MRP (₹)</th>
-                        <th className="py-2 px-3 text-right">Total (₹)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {rxCalc.itemsWithPricing.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/50">
-                          <td className="py-2 px-3">
-                            <span className="font-bold text-slate-800">{item.medicineName}</span>
-                            <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                              <span>{item.dosage}</span>
-                              <span>•</span>
-                              <span>Batch: {item.batchNumber}</span>
-                              <span>•</span>
-                              <span className={item.stockAvailable >= item.quantity ? 'text-emerald-600 font-medium' : 'text-rose-600 font-bold'}>
-                                {item.stockAvailable >= item.quantity ? `In Stock (${item.stockAvailable})` : `Low (${item.stockAvailable})`}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-2 px-3">
-                            <span className="font-mono font-bold text-[11px] bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded">
-                              {item.frequency}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3">
-                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                              item.mealTiming === 'Before Food'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            }`}>
-                              {item.mealTiming || 'After Food'}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 font-bold text-center text-teal-800">{item.quantity}</td>
-                          <td className="py-2 px-3 text-right text-slate-600">{formatCurrency(item.unitPrice)}</td>
-                          <td className="py-2 px-3 text-right font-bold text-slate-900">{formatCurrency(item.lineSubtotal)}</td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs min-w-[580px]">
+                      <thead className="bg-zinc-50 dark:bg-zinc-900 text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                        <tr>
+                          <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                          <th className="py-2.5 px-3">Medicine &amp; Dosage</th>
+                          <th className="py-2.5 px-3">Frequency</th>
+                          <th className="py-2.5 px-3">Meal Timing</th>
+                          <th className="py-2.5 px-3 text-center">Qty</th>
+                          <th className="py-2.5 px-3 text-right">MRP (₹)</th>
+                          <th className="py-2.5 px-3 text-right">Total (₹)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                        {rxCalc.itemsWithPricing.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 px-3 text-center text-zinc-500 dark:text-zinc-400">
+                              No medicines prescribed — collecting doctor consultation / service fees only.
+                            </td>
+                          </tr>
+                        ) : (
+                          rxCalc.itemsWithPricing.map((item, idx) => (
+                            <tr key={idx} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                              <td className="py-2.5 px-3 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span className="font-medium text-zinc-900 dark:text-white">{item.medicineName}</span>
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex flex-wrap items-center gap-1 mt-0.5">
+                                  <span>{item.dosage}</span>
+                                  <span>·</span>
+                                  <span className="font-mono">{item.batchNumber}</span>
+                                  <span>·</span>
+                                  <span
+                                    className={
+                                      item.stockAvailable >= item.quantity
+                                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                        : 'text-rose-600 dark:text-rose-400 font-semibold'
+                                    }
+                                  >
+                                    {item.stockAvailable >= item.quantity
+                                      ? `In Stock (${item.stockAvailable})`
+                                      : `Low (${item.stockAvailable})`}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                {showRowFrequency(item.pharmacyItemId) && item.frequency ? (
+                                  <span className="font-mono text-[11px] bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 px-1.5 py-0.5 rounded">
+                                    {item.frequency}
+                                  </span>
+                                ) : (
+                                  <span className="text-zinc-400">—</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span
+                                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${
+                                    item.mealTiming === 'Before Food'
+                                      ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-900'
+                                      : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900'
+                                  }`}
+                                >
+                                  {item.mealTiming || 'After Food'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-center text-blue-700 dark:text-blue-300 tabular-nums">
+                                {item.quantity}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-zinc-600 dark:text-zinc-400 tabular-nums">
+                                {formatCurrency(item.unitPrice)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-semibold text-zinc-900 dark:text-white tabular-nums">
+                                {formatCurrency(item.lineSubtotal)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                    <h3 className="font-semibold text-sm text-slate-900 border-b border-slate-200 pb-2">Invoice Total</h3>
-                    <div className="flex justify-between text-slate-600"><span>Medicines (MRP)</span><span>{formatCurrency(rxCalc.subtotal)}</span></div>
-                    {rxDiscountPercent > 0 && <div className="flex justify-between text-slate-600"><span>Discount</span><span>−{formatCurrency(rxCalc.discountAmount)}</span></div>}
-                    <div className="flex justify-between text-slate-600"><span>CGST (2.5%)</span><span>{formatCurrency(rxCalc.cgstAmount)}</span></div>
-                    <div className="flex justify-between text-slate-600"><span>SGST (2.5%)</span><span>{formatCurrency(rxCalc.sgstAmount)}</span></div>
-                    {([
-                      ['Consultation fee', selectedRxForDelivery.serviceFees?.consultation],
-                      ['Dressing fee', selectedRxForDelivery.serviceFees?.dressing],
-                      ['Procedure fee', selectedRxForDelivery.serviceFees?.procedure],
-                      ['Other fee', selectedRxForDelivery.serviceFees?.other],
-                    ] as const).filter(([, amount]) => (amount || 0) > 0).map(([label, amount]) => (
-                      <div key={label} className="flex justify-between text-slate-600"><span>{label}</span><span>{formatCurrency(amount || 0)}</span></div>
-                    ))}
-                    <div className="flex justify-between items-center border-t border-slate-200 pt-3 text-sm font-bold text-slate-900">
-                      <span>Total payable</span><span className="text-lg text-teal-700">{formatCurrency(rxCalc.netTotal)}</span>
+                {/* Invoice Summary & Payment Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Left: Invoice Total Breakdown */}
+                  <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-2.5">
+                    <h3 className="font-medium text-sm text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-800 pb-2">
+                      Invoice Total
+                    </h3>
+                    <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                      <span>Medicines (MRP)</span>
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">{formatCurrency(rxCalc.subtotal)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-zinc-600 dark:text-zinc-400">
+                      <label htmlFor="rx-discount" className="text-xs">Trade Discount (%)</label>
+                      <input
+                        id="rx-discount"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={rxDiscountPercent}
+                        onChange={(e) => setRxDiscountPercent(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                        className="w-20 px-2 py-1 text-right bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 tabular-nums"
+                      />
+                    </div>
+                    {rxDiscountPercent > 0 && (
+                      <div className="flex justify-between text-blue-600 dark:text-blue-400 font-medium">
+                        <span>Discount ({rxDiscountPercent}%)</span>
+                        <span className="tabular-nums">-{formatCurrency(rxCalc.discountAmount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-zinc-500 dark:text-zinc-400 text-[11px]">
+                      <span>CGST (2.5%)</span>
+                      <span className="tabular-nums">+{formatCurrency(rxCalc.cgstAmount)}</span>
+                    </div>
+                    <div className="flex justify-between text-zinc-500 dark:text-zinc-400 text-[11px]">
+                      <span>SGST (2.5%)</span>
+                      <span className="tabular-nums">+{formatCurrency(rxCalc.sgstAmount)}</span>
+                    </div>
+                    {feeEntries.length > 0 && (
+                      <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
+                        <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                          Doctor Added Fees
+                        </p>
+                        {feeEntries.map(([label, amount]) => (
+                          <div key={label} className="flex justify-between text-blue-700 dark:text-blue-300 font-medium">
+                            <span>{label}</span>
+                            <span className="tabular-nums">+{formatCurrency(amount || 0)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-2 p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md flex items-center justify-between">
+                      <span className="font-medium text-blue-900 dark:text-blue-200 text-xs uppercase tracking-wide">
+                        Total Payable
+                      </span>
+                      <span className="font-bold text-lg text-blue-700 dark:text-blue-300 tabular-nums">
+                        {formatCurrency(rxCalc.netTotal)}
+                      </span>
                     </div>
                   </div>
-                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                    <label className="block text-xs font-bold text-slate-800 uppercase tracking-wide">
+
+                  {/* Right: Payment Mode */}
+                  <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
+                    <h3 className="font-medium text-sm text-zinc-900 dark:text-white border-b border-zinc-200 dark:border-zinc-800 pb-2">
                       Payment Mode
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    </h3>
+                    <div className="grid grid-cols-3 gap-2">
                       {[
                         { id: 'UPI / QR Code', icon: QrCode, label: 'UPI / QR' },
                         { id: 'Cash', icon: Banknote, label: 'Cash' },
@@ -1342,15 +1795,15 @@ export const PharmacyView: React.FC = () => {
                           <button
                             key={m.id}
                             type="button"
-                            onClick={() => setRxPaymentMode(m.id as any)}
-                            className={`p-2 rounded-lg border text-center transition-all ${
+                            onClick={() => setRxPaymentMode(m.id as 'UPI / QR Code' | 'Cash' | 'Debit/Credit Card')}
+                            className={`p-2.5 rounded-md border text-center transition-colors ${
                               isSel
-                                ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                                : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
                             }`}
                           >
                             <Icon className="w-4 h-4 mx-auto mb-1" />
-                            <span className="text-[11px] font-bold">{m.label}</span>
+                            <span className="text-[11px] font-medium block">{m.label}</span>
                           </button>
                         );
                       })}
@@ -1358,73 +1811,68 @@ export const PharmacyView: React.FC = () => {
 
                     {/* QR Code view */}
                     {rxPaymentMode === 'UPI / QR Code' && (
-                      <div className="p-3 bg-white border border-teal-200 rounded-lg text-center space-y-2">
+                      <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md text-center space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-bold text-teal-900 flex items-center gap-1">
-                            <QrCode className="w-3.5 h-3.5 text-teal-600" /> Dynamic Hospital UPI QR
+                          <span className="font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1">
+                            <QrCode className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /> Dynamic Hospital UPI QR
                           </span>
-                          <span className="font-extrabold text-teal-800">{formatCurrency(rxCalc.netTotal)}</span>
+                          <span className="font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                            {formatCurrency(rxCalc.netTotal)}
+                          </span>
                         </div>
-                        {/* QR Code SVG */}
-                        <div className="bg-white p-2 rounded border border-slate-200 inline-block shadow-xs">
-                          <svg className="w-28 h-28 mx-auto" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <div className="bg-white p-2 rounded border border-zinc-200 inline-block">
+                          <svg className="w-24 h-24 mx-auto" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <rect width="100" height="100" fill="white" />
                             <rect x="10" y="10" width="24" height="24" rx="3" fill="#0f172a" />
                             <rect x="14" y="14" width="16" height="16" rx="2" fill="white" />
-                            <rect x="18" y="18" width="8" height="8" rx="1" fill="#0d9488" />
+                            <rect x="18" y="18" width="8" height="8" rx="1" fill="#2563eb" />
                             <rect x="66" y="10" width="24" height="24" rx="3" fill="#0f172a" />
                             <rect x="70" y="14" width="16" height="16" rx="2" fill="white" />
-                            <rect x="74" y="18" width="8" height="8" rx="1" fill="#0d9488" />
+                            <rect x="74" y="18" width="8" height="8" rx="1" fill="#2563eb" />
                             <rect x="10" y="66" width="24" height="24" rx="3" fill="#0f172a" />
                             <rect x="14" y="70" width="16" height="16" rx="2" fill="white" />
-                            <rect x="18" y="74" width="8" height="8" rx="1" fill="#0d9488" />
+                            <rect x="18" y="74" width="8" height="8" rx="1" fill="#2563eb" />
                             <rect x="38" y="12" width="6" height="6" fill="#0f172a" />
                             <rect x="48" y="12" width="6" height="6" fill="#0f172a" />
                             <rect x="42" y="22" width="6" height="6" fill="#0f172a" />
-                            <rect x="52" y="22" width="6" height="6" fill="#0d9488" />
+                            <rect x="52" y="22" width="6" height="6" fill="#2563eb" />
                             <rect x="12" y="38" width="6" height="6" fill="#0f172a" />
-                            <rect x="22" y="38" width="6" height="6" fill="#0d9488" />
+                            <rect x="22" y="38" width="6" height="6" fill="#2563eb" />
                             <rect x="32" y="38" width="6" height="6" fill="#0f172a" />
                             <rect x="42" y="38" width="16" height="16" rx="3" fill="#0f172a" />
                             <rect x="45" y="41" width="10" height="10" rx="2" fill="white" />
-                            <rect x="48" y="44" width="4" height="4" fill="#0d9488" />
+                            <rect x="48" y="44" width="4" height="4" fill="#2563eb" />
                             <rect x="62" y="38" width="6" height="6" fill="#0f172a" />
-                            <rect x="72" y="38" width="6" height="6" fill="#0d9488" />
+                            <rect x="72" y="38" width="6" height="6" fill="#2563eb" />
                             <rect x="82" y="38" width="6" height="6" fill="#0f172a" />
-                            <rect x="38" y="58" width="6" height="6" fill="#0d9488" />
+                            <rect x="38" y="58" width="6" height="6" fill="#2563eb" />
                             <rect x="48" y="58" width="6" height="6" fill="#0f172a" />
                             <rect x="58" y="58" width="6" height="6" fill="#0f172a" />
-                            <rect x="68" y="58" width="6" height="6" fill="#0d9488" />
+                            <rect x="68" y="58" width="6" height="6" fill="#2563eb" />
                             <rect x="78" y="58" width="6" height="6" fill="#0f172a" />
                             <rect x="38" y="68" width="6" height="6" fill="#0f172a" />
-                            <rect x="48" y="68" width="6" height="6" fill="#0d9488" />
+                            <rect x="48" y="68" width="6" height="6" fill="#2563eb" />
                             <rect x="58" y="68" width="6" height="6" fill="#0f172a" />
                             <rect x="68" y="68" width="6" height="6" fill="#0f172a" />
-                            <rect x="78" y="68" width="6" height="6" fill="#0d9488" />
-                            <rect x="38" y="78" width="6" height="6" fill="#0d9488" />
+                            <rect x="78" y="68" width="6" height="6" fill="#2563eb" />
+                            <rect x="38" y="78" width="6" height="6" fill="#2563eb" />
                             <rect x="48" y="78" width="6" height="6" fill="#0f172a" />
-                            <rect x="58" y="78" width="6" height="6" fill="#0d9488" />
+                            <rect x="58" y="78" width="6" height="6" fill="#2563eb" />
                             <rect x="68" y="78" width="6" height="6" fill="#0f172a" />
                             <rect x="78" y="78" width="6" height="6" fill="#0f172a" />
                           </svg>
-                          <p className="text-[10px] font-mono font-bold text-slate-600 mt-1">
-                            easycarehospital@hdfcbank
-                          </p>
-                        </div>
-                        <div className="flex items-center justify-center gap-1.5 text-[9px] text-slate-500 font-bold">
-                          <span className="px-1.5 py-0.5 bg-slate-100 rounded text-sky-700">GPay</span>
-                          <span className="px-1.5 py-0.5 bg-slate-100 rounded text-indigo-700">PhonePe</span>
-                          <span className="px-1.5 py-0.5 bg-slate-100 rounded text-cyan-700">Paytm</span>
-                          <span className="px-1.5 py-0.5 bg-slate-100 rounded text-emerald-700">BHIM</span>
+                          <p className="text-[10px] font-mono text-zinc-600 mt-1">easycarehospital@hdfcbank</p>
                         </div>
                         <div className="text-left">
-                          <label className="block text-[10px] font-bold text-slate-600 mb-0.5">UPI Ref / UTR No.</label>
+                          <label className="block text-[10px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            UPI Ref / UTR No.
+                          </label>
                           <input
                             type="text"
                             value={rxUpiRef}
                             onChange={(e) => setRxUpiRef(e.target.value)}
                             placeholder="UTR / Transaction Ref #"
-                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-mono font-semibold"
+                            className="w-full px-2.5 py-1.5 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                           />
                         </div>
                       </div>
@@ -1432,16 +1880,16 @@ export const PharmacyView: React.FC = () => {
 
                     {/* Cash view */}
                     {rxPaymentMode === 'Cash' && (
-                      <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-slate-700">Cash Tendered (₹)</span>
+                      <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">Cash Tendered (₹)</span>
                           <div className="flex gap-1">
                             {[100, 500, 1000].map((c) => (
                               <button
                                 key={c}
                                 type="button"
                                 onClick={() => setRxCashTendered(c)}
-                                className="px-1.5 py-0.5 text-[10px] bg-slate-100 border border-slate-200 rounded font-semibold"
+                                className="px-2 py-0.5 text-[10px] bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded text-zinc-700 dark:text-zinc-300 font-medium"
                               >
                                 ₹{c}
                               </button>
@@ -1451,14 +1899,20 @@ export const PharmacyView: React.FC = () => {
                         <input
                           type="number"
                           value={rxCashTendered}
-                          onChange={(e) => setRxCashTendered(Number(e.target.value))}
+                          onChange={(e) => setRxCashTendered(e.target.value === '' ? '' : Number(e.target.value))}
                           placeholder={`Min ₹${Math.ceil(rxCalc.netTotal)}`}
-                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg font-bold"
+                          className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm font-semibold text-zinc-900 dark:text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 tabular-nums"
                         />
                         {rxCashTendered !== '' && (
-                          <div className="flex justify-between text-xs pt-1 border-t border-slate-100">
-                            <span className="text-slate-600">Change to Return:</span>
-                            <span className={`font-black ${Number(rxCashTendered) >= rxCalc.netTotal ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          <div className="flex justify-between text-xs pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                            <span className="text-zinc-600 dark:text-zinc-400">Change to Return:</span>
+                            <span
+                              className={`font-semibold tabular-nums ${
+                                Number(rxCashTendered) >= rxCalc.netTotal
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
                               {Number(rxCashTendered) >= rxCalc.netTotal
                                 ? formatCurrency(Number(rxCashTendered) - rxCalc.netTotal)
                                 : `Short by ${formatCurrency(rxCalc.netTotal - Number(rxCashTendered))}`}
@@ -1467,17 +1921,34 @@ export const PharmacyView: React.FC = () => {
                         )}
                       </div>
                     )}
-                  </div>
 
-
-                  <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-                    <button type="button" onClick={() => setSelectedRxForDelivery(null)}
-                      className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700">Cancel</button>
-                    <Button type="button" variant="contained" onClick={handleConfirmRxPaymentAndDispense}
-                      sx={{ textTransform: 'none', backgroundColor: '#0d9488', '&:hover': { backgroundColor: '#0f766e' } }}>
-                      Confirm Payment &amp; Deliver Medicines
-                    </Button>
+                    {/* Card view */}
+                    {rxPaymentMode === 'Debit/Credit Card' && (
+                      <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md text-zinc-600 dark:text-zinc-400 text-[11px] flex items-center gap-2">
+                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span>Swipe or tap patient card on POS terminal for {formatCurrency(rxCalc.netTotal)}.</span>
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRxForDelivery(null)}
+                    className="px-4 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-sm font-medium transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmRxPaymentAndDispense}
+                    className="px-5 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium transition-opacity inline-flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Confirm Payment &amp; Deliver Medicines
+                  </button>
                 </div>
               </div>
             );
@@ -1490,15 +1961,15 @@ export const PharmacyView: React.FC = () => {
         <Modal
           isOpen={Boolean(selectedInvoiceToPrint)}
           onClose={() => setSelectedInvoiceToPrint(null)}
-          title="Official Pharmacy GST Tax Invoice / Cash Memo"
+          title="Pharmacy GST Tax Invoice / Cash Memo"
           subtitle={`Bill No: ${selectedInvoiceToPrint.billNumber}`}
-          maxWidth="2xl"
+          maxWidth="4xl"
         >
-          <div className="p-6 bg-white border border-slate-300 rounded-xl space-y-5 text-xs font-sans">
+          <div id="pharmacy-invoice-content" className="invoice-paper bg-white text-slate-900 border border-slate-200 rounded-lg p-4 sm:p-6 space-y-5 text-xs font-sans">
             {/* Header */}
-            <div className="border-b-2 border-slate-900 pb-3 flex justify-between items-start">
+            <div className="invoice-heading border-b-2 border-slate-800 pb-4 flex flex-wrap justify-between items-start gap-4">
               <div>
-                <h2 className="text-base font-black text-slate-900 tracking-tight">
+                <h2 className="text-lg font-bold text-slate-900 tracking-tight">
                   {(hospitalProfile?.hospitalName || 'EASY CARE SUPER-SPECIALITY HOSPITAL').toUpperCase()} PHARMACY
                 </h2>
                 <p className="text-[11px] text-slate-600">
@@ -1510,7 +1981,7 @@ export const PharmacyView: React.FC = () => {
                 </div>
               </div>
               <div className="text-right">
-                <span className="font-mono font-bold text-xs bg-slate-900 text-white px-2 py-0.5 rounded">
+                <span className="font-bold text-xs border border-slate-400 text-slate-900 px-2 py-1 rounded">
                   TAX INVOICE / CASH MEMO
                 </span>
                 <p className="text-[11px] font-mono font-bold text-slate-900 mt-1.5">
@@ -1523,7 +1994,7 @@ export const PharmacyView: React.FC = () => {
             </div>
 
             {/* Patient & Doctor Meta */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
+            <div className="invoice-patient grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-bold">Patient Name</span>
                 <p className="font-bold text-slate-900">{selectedInvoiceToPrint.patientName}</p>
@@ -1533,7 +2004,7 @@ export const PharmacyView: React.FC = () => {
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-bold">Prescribing Doctor</span>
-                <p className="font-bold text-slate-900">{selectedInvoiceToPrint.doctorName}</p>
+                <p className="font-bold text-slate-900">{selectedInvoiceToPrint.doctorName || 'Not specified'}</p>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-bold">Payment Mode</span>
@@ -1542,8 +2013,8 @@ export const PharmacyView: React.FC = () => {
             </div>
 
             {/* Items Table */}
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full text-left">
+            <div className="invoice-table-wrap border border-slate-200 rounded-lg overflow-x-auto">
+              <table className="invoice-table w-full text-left">
                 <thead className="bg-slate-100 font-bold text-slate-700 uppercase text-[10px]">
                   <tr>
                     <th className="py-2 px-2.5">S.No</th>
@@ -1551,6 +2022,7 @@ export const PharmacyView: React.FC = () => {
                     <th className="py-2 px-2.5">HSN</th>
                     <th className="py-2 px-2.5">Batch</th>
                     <th className="py-2 px-2.5">Exp (DD-MM-YYYY)</th>
+                    <th className="py-2 px-2.5">Frequency / SOS</th>
                     <th className="py-2 px-2.5">Qty</th>
                     <th className="py-2 px-2.5">MRP (₹)</th>
                     <th className="py-2 px-2.5">Disc%</th>
@@ -1565,6 +2037,7 @@ export const PharmacyView: React.FC = () => {
                       <td className="py-2 px-2.5 font-mono text-[10px] text-slate-500">{it.hsnCode}</td>
                       <td className="py-2 px-2.5 font-mono text-[10px]">{it.batchNumber}</td>
                       <td className="py-2 px-2.5 font-mono text-[10px]">{formatDate(it.expiryDate)}</td>
+                      <td className="py-2 px-2.5">{showRowFrequency(it.pharmacyItemId) ? it.frequency || "—" : "—"}</td>
                       <td className="py-2 px-2.5 font-bold">{it.quantity}</td>
                       <td className="py-2 px-2.5">{formatCurrency(it.unitPrice)}</td>
                       <td className="py-2 px-2.5 text-teal-700">{it.discountPercent}%</td>
@@ -1578,8 +2051,8 @@ export const PharmacyView: React.FC = () => {
             </div>
 
             {/* Totals & Tax Calculation Breakdown */}
-            <div className="flex justify-end">
-              <div className="w-72 space-y-1.5 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div className="invoice-totals flex justify-end">
+              <div className="w-full sm:w-80 space-y-2 text-xs bg-slate-50 p-4 rounded-lg border border-slate-200">
                 <div className="flex justify-between">
                   <span className="text-slate-600">Subtotal:</span>
                   <span className="font-semibold">{formatCurrency(selectedInvoiceToPrint.subtotal)}</span>
@@ -1614,17 +2087,17 @@ export const PharmacyView: React.FC = () => {
             </div>
 
             {/* Footer with Pharmacist Stamp & Print */}
-            <div className="pt-4 border-t border-slate-200 flex justify-between items-end">
+            <div className="invoice-signature pt-5 border-t border-slate-200 flex flex-wrap justify-between items-end gap-4">
               <div>
                 <p className="font-bold text-slate-800">{selectedInvoiceToPrint.pharmacistName}</p>
                 <p className="text-[10px] text-slate-500">Registered Pharmacist Signature & Stamp</p>
               </div>
 
-              <button
-                onClick={() => window.print()}
+              <button type="button" data-invoice-actions
+                onClick={printPharmacyInvoice}
                 className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg flex items-center gap-1.5 shadow-sm"
               >
-                <Printer className="w-4 h-4" /> Print GST Cash Memo
+                <Printer className="w-4 h-4" /> Print Invoice
               </button>
             </div>
           </div>
@@ -1749,23 +2222,31 @@ export const PharmacyView: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setIsAddItemModalOpen(false)}
-              className="px-4 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 hover:bg-slate-50"
+              className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-semibold rounded-lg shadow-sm"
+              className="px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium rounded transition-opacity"
             >
               Save Formulary Item
             </button>
           </div>
         </form>
       </Modal>
+
+      <PhotoPreviewModal
+        isOpen={Boolean(previewPhoto)}
+        onClose={() => setPreviewPhoto(null)}
+        imageUrl={previewPhoto?.url || ''}
+        title={previewPhoto?.title}
+        subtitle={previewPhoto?.subtitle}
+      />
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { showsMedicineFrequency } from '../../lib/medicineForm';
 ﻿import React, { useState } from 'react';
 import {
   Stethoscope,
@@ -200,6 +201,9 @@ export const DoctorView: React.FC = () => {
     return Math.max(1, days * 2);
   };
 
+  const selectedMedicine = pharmacyItems.find(m => m.id === selectedMedId);
+  const showFrequency = showsMedicineFrequency(selectedMedicine);
+
   const handleFrequencyChange = (newFreq: string) => {
     setFrequency(newFreq);
     setQuantity(computeQuantity(newFreq, durationDays));
@@ -207,7 +211,7 @@ export const DoctorView: React.FC = () => {
 
   const handleDurationChange = (days: number) => {
     setDurationDays(days);
-    setQuantity(computeQuantity(frequency, days));
+    setQuantity(showFrequency ? computeQuantity(frequency, days) : 1);
   };
 
   // Popular fast-click medicine templates
@@ -245,10 +249,10 @@ export const DoctorView: React.FC = () => {
       pharmacyItemId: med.id,
       medicineName: med.name,
       dosage,
-      frequency,
+      frequency: showFrequency ? frequency : '',
       mealTiming,
       durationDays: Number(durationDays),
-      quantity: Number(quantity) || computeQuantity(frequency, durationDays),
+      quantity: Number(quantity) || (showFrequency ? computeQuantity(frequency, durationDays) : 1),
       instructions,
     };
 
@@ -276,13 +280,26 @@ export const DoctorView: React.FC = () => {
       ? `${currentUser.firstName} ${currentUser.lastName}`
       : `Dr. ${currentUser.firstName} ${currentUser.lastName}`;
 
+    const serviceFeesPayload = {
+      consultation: Math.max(0, Number(consultationFee) || 0),
+      dressing: Math.max(0, Number(dressingFee) || 0),
+      procedure: Math.max(0, Number(procedureFee) || 0),
+      other: Math.max(0, Number(otherFee) || 0),
+    };
+    const serviceFeesSum =
+      serviceFeesPayload.consultation +
+      serviceFeesPayload.dressing +
+      serviceFeesPayload.procedure +
+      serviceFeesPayload.other;
+
     let totalAmount = 0;
-    // 1. Dispatch Prescription if medications added
-    if (prescribedItems.length > 0) {
-      totalAmount = prescribedItems.reduce((sum, item) => {
+    // 1. Dispatch Prescription if medications or doctor fees added
+    if (prescribedItems.length > 0 || serviceFeesSum > 0) {
+      const medsAmount = prescribedItems.reduce((sum, item) => {
         const med = pharmacyItems.find((m) => m.id === item.pharmacyItemId);
         return sum + (med ? med.unitPrice * item.quantity : 0);
       }, 0);
+      totalAmount = medsAmount + serviceFeesSum;
 
       addPrescription({
         patientId: selectedAppointment.patientId,
@@ -293,12 +310,7 @@ export const DoctorView: React.FC = () => {
         date: formatDate(new Date().toISOString()),
         diagnosis: diagnosis || 'Clinical Consultation',
         items: prescribedItems,
-        serviceFees: {
-          consultation: Math.max(0, Number(consultationFee) || 0),
-          dressing: Math.max(0, Number(dressingFee) || 0),
-          procedure: Math.max(0, Number(procedureFee) || 0),
-          other: Math.max(0, Number(otherFee) || 0),
-        },
+        serviceFees: serviceFeesPayload,
         isDispensed: false,
         totalAmount,
       });
@@ -928,7 +940,7 @@ export const DoctorView: React.FC = () => {
                               • {item.medicineName} ({item.dosage})
                             </span>
                             <span>
-                              {item.frequency} · {item.durationDays}d · Qty {item.quantity}
+                              {showsMedicineFrequency(pharmacyItems.find(m => m.id === item.pharmacyItemId)) && item.frequency && item.frequency + " · "}{item.durationDays}d · Qty {item.quantity}
                             </span>
                           </div>
                         ))}
@@ -1482,7 +1494,7 @@ export const DoctorView: React.FC = () => {
                                 )}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-700 dark:text-zinc-300">
-                                {item.dosage} · <span className="font-mono">{item.frequency}</span>
+                                {item.dosage}{showsMedicineFrequency(pharmacyItems.find(m => m.id === item.pharmacyItemId)) && item.frequency && <> · <span className="font-mono">{item.frequency}</span></>}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-600 dark:text-zinc-400">
                                 {item.mealTiming || 'After Food'} · {item.durationDays} days
@@ -1840,7 +1852,7 @@ export const DoctorView: React.FC = () => {
             </label>
             <SearchableSelect
               value={selectedMedId}
-              onChange={setSelectedMedId}
+              onChange={(id) => { setSelectedMedId(id); setQuantity(showsMedicineFrequency(pharmacyItems.find(m => m.id === id)) ? computeQuantity(frequency, durationDays) : 1); }}
               placeholder="Search and select medicine..."
               searchPlaceholder="Search medicine name or generic..."
               options={pharmacyItems.map((m) => ({
@@ -1865,6 +1877,7 @@ export const DoctorView: React.FC = () => {
               />
             </div>
 
+            {showFrequency && (
             <div>
               <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
                 Frequency
@@ -1882,6 +1895,8 @@ export const DoctorView: React.FC = () => {
                 <option value="SOS">SOS (As needed)</option>
               </select>
             </div>
+
+            )}
 
             <div>
               <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">

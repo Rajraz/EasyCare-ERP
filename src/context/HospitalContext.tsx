@@ -202,11 +202,11 @@ interface HospitalContextType {
   vendors: Vendor[];
   purchaseOrders: PurchaseOrder[];
   addPurchaseOrder: (po: Omit<PurchaseOrder, 'id' | 'createdAt'>) => PurchaseOrder;
-  updatePurchaseOrderStatus: (id: string, status: PurchaseOrderStatus) => void;
+  updatePurchaseOrderStatus: (id: string, status: PurchaseOrderStatus, approvedBy?: string) => void;
   goodsReceiptNotes: GoodsReceiptNote[];
   addGoodsReceiptNote: (
     grn: Omit<GoodsReceiptNote, 'id' | 'createdAt'>,
-    options?: { autoDebitNote?: boolean; autoInwardBill?: boolean }
+    options?: { autoDebitNote?: boolean; autoInwardBill?: boolean; pharmacyWorkflow?: boolean }
   ) => { grn: GoodsReceiptNote; debitNote?: DebitNote; purchaseBill?: PurchaseBill };
   debitNotes: DebitNote[];
   addDebitNote: (dn: Omit<DebitNote, 'id' | 'createdAt'>) => DebitNote;
@@ -1206,15 +1206,30 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return newPO;
   };
 
-  const updatePurchaseOrderStatus = (id: string, status: PurchaseOrderStatus) => {
+  const updatePurchaseOrderStatus = (id: string, status: PurchaseOrderStatus, approvedBy?: string) => {
+    const approvedAt = approvedBy
+      ? `${formatDate(new Date().toISOString())} ${new Date().toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        })}`
+      : undefined;
     setPurchaseOrders((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, status } : p))
+      prev.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              status,
+              ...(approvedBy ? { approvedBy, approvedAt } : {}),
+            }
+          : p
+      )
     );
   };
 
   const addGoodsReceiptNote = (
     grnData: Omit<GoodsReceiptNote, 'id' | 'createdAt'>,
-    options?: { autoDebitNote?: boolean; autoInwardBill?: boolean }
+    options?: { autoDebitNote?: boolean; autoInwardBill?: boolean; pharmacyWorkflow?: boolean }
   ): { grn: GoodsReceiptNote; debitNote?: DebitNote; purchaseBill?: PurchaseBill } => {
     let createdDebitNote: DebitNote | undefined;
     let createdBill: PurchaseBill | undefined;
@@ -1282,7 +1297,18 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // If autoInwardBill is requested and accepted amount > 0, generate and clear Inward Purchase Bill
     if (options?.autoInwardBill && grnData.totalAcceptedAmount > 0) {
       const subtotal = grnData.totalAcceptedAmount;
-      const taxAmount = Math.round(subtotal * 0.12);
+      const linkedPo = grnData.poId ? purchaseOrders.find((p) => p.id === grnData.poId) : undefined;
+      const computedTaxFromPo =
+        options?.pharmacyWorkflow && linkedPo
+          ? Math.round(
+              grnData.items.reduce((sum, item) => {
+                const poItem = linkedPo.items.find((pi) => pi.id === item.poItemId);
+                const rate = poItem ? poItem.taxRatePercent : 12;
+                return sum + (item.acceptedAmount * rate) / 100;
+              }, 0)
+            )
+          : Math.round(subtotal * 0.12);
+      const taxAmount = computedTaxFromPo;
       const grossAmount = subtotal + taxAmount;
       const debitNoteDeduction = createdDebitNote ? createdDebitNote.totalAmount : 0;
       const netPayable = Math.max(0, grossAmount - debitNoteDeduction);
@@ -1298,6 +1324,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           grnData.invoiceOrChallanNo ||
           `INV-VEND-${Math.floor(1000 + Math.random() * 9000)}`,
         vendorName: grnData.vendorName,
+        vendorGstin: linkedPo?.vendorGstin,
         grnId: newGrn.id,
         grnNumber: newGrn.grnNumber,
         poId: newGrn.poId,
@@ -1316,11 +1343,17 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         paidAmount: 0,
         balanceDue: netPayable,
         status: 'unpaid',
-        clearanceStatus: 'cleared',
-        clearedBy: grnData.inspectedBy || 'Store In-Charge & Clearance Desk',
-        clearedAt: grnData.receiptDate,
+        clearanceStatus: options.pharmacyWorkflow ? 'pending_clearance' : 'cleared',
+        ...(options.pharmacyWorkflow
+          ? { supplierInvoicePhoto: grnData.supplierInvoicePhoto, requiresLedgerPosting: true }
+          : {
+              clearedBy: grnData.inspectedBy || 'Store In-Charge & Clearance Desk',
+              clearedAt: grnData.receiptDate,
+            }),
         payments: [],
-        notes: `Inward Purchase Bill auto-cleared upon GRN ${newGrn.grnNumber} completion. Net Payable: ₹${netPayable.toLocaleString()}.`,
+        notes: options.pharmacyWorkflow
+          ? `Submitted from GRN ${newGrn.grnNumber} (${newGrn.invoiceOrChallanNo}). Awaiting Admin Purchase Clearance before posting to Supplier Ledger.`
+          : `Inward Purchase Bill auto-cleared upon GRN ${newGrn.grnNumber} completion. Net Payable: ₹${netPayable.toLocaleString()}.`,
         createdAt: formatDate(new Date().toISOString()),
       };
 
@@ -1360,7 +1393,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     // 4. Auto-record Vendor Payable liability in Transactions
-    if (grnData.totalAcceptedAmount > 0) {
+    if (grnData.totalAcceptedAmount > 0 && !options?.pharmacyWorkflow) {
       addTransaction({
         ref: `TX-EXP-GRN-${grnData.grnNumber}`,
         date: grnData.receiptDate,
@@ -1374,10 +1407,16 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     // 5. Update PO status if linked
     if (grnData.poId) {
-      updatePurchaseOrderStatus(
-        grnData.poId,
-        grnData.status === 'inspected_accepted' ? 'completed' : 'partially_received'
-      );
+      const po = purchaseOrders.find(p => p.id === grnData.poId);
+      const fullyReceived = po && po.items.every(item => {
+        const previous = goodsReceiptNotes.filter(g => g.poId === po.id).reduce((sum, g) =>
+          sum + g.items.filter(i => i.poItemId === item.id).reduce((n, i) => n + i.acceptedQty, 0), 0);
+        const current = grnData.items.filter(i => i.poItemId === item.id).reduce((n, i) => n + i.acceptedQty, 0);
+        return previous + current >= item.quantity;
+      });
+      updatePurchaseOrderStatus(grnData.poId, options?.pharmacyWorkflow
+        ? (fullyReceived ? 'completed' : 'partially_received')
+        : (grnData.status === 'inspected_accepted' ? 'completed' : 'partially_received'));
     }
 
     return { grn: newGrn, debitNote: createdDebitNote, purchaseBill: createdBill };
@@ -1692,7 +1731,20 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     clearedBy = 'Store In-Charge & Clearance Desk',
     notes?: string
   ): PurchaseBill => {
+    const bill = purchaseBills.find(b => b.id === billId);
+    if (bill?.requiresLedgerPosting && !bill.supplierLedgerPostedAt) {
+      addTransaction({
+        ref: 'AP-' + bill.billNumber,
+        date: getTodayDateStr(),
+        type: 'expense',
+        category: 'Pharmacy Supplier Payables',
+        amount: bill.netPayable,
+        description: 'Approved supplier bill ' + bill.vendorInvoiceNo + ' from ' + bill.vendorName,
+        paymentChannel: 'Accounts Payable Ledger',
+      });
+    }
     return updatePurchaseBill(billId, {
+      ...(bill?.requiresLedgerPosting ? { supplierLedgerPostedAt: bill.supplierLedgerPostedAt || getTodayDateStr() } : {}),
       clearanceStatus: 'cleared',
       clearedBy,
       clearedAt: formatDate(new Date().toISOString()),

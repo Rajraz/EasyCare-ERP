@@ -1,0 +1,1836 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ClipboardList,
+  PackageCheck,
+  ShieldCheck,
+  PlusCircle,
+  Search,
+  CheckCircle2,
+  Share2,
+  Mail,
+  MessageCircle,
+  Copy,
+  Eye,
+  Trash2,
+  UploadCloud,
+  Image as ImageIcon,
+  Clock,
+  IndianRupee,
+  BookOpen,
+  FileText,
+  Building2,
+  AlertCircle,
+} from 'lucide-react';
+import { useHospital } from '../../context/HospitalContext';
+import { useAuth } from '../../context/AuthContext';
+import { useNotification } from '../../context/NotificationContext';
+import { GrnItem, PurchaseOrder, PurchaseOrderStatus } from '../../types/hospital';
+import { formatCurrency, formatDate } from '../../lib/utils';
+import { Modal } from '../common/Modal';
+import { Badge } from '../common/Badge';
+import { StatCard } from '../common/StatCard';
+import { SearchableSelect } from '../common/SearchableSelect';
+import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
+
+type Section = 'po' | 'grn' | 'clearance';
+type OrderLine = { medicineId: string; quantity: number; price: number; tax: number };
+type ReceiptLine = { poItemId: string; quantity: number; batch: string; expiry: string };
+
+const today = () => formatDate(new Date().toISOString());
+const isoToday = () => new Date().toISOString().slice(0, 10);
+const genNumber = (prefix: string) =>
+  `${prefix}-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`;
+
+const inputCls =
+  'w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500';
+const labelCls = 'block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5';
+const primaryBtn =
+  'px-4 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition-opacity inline-flex items-center gap-1.5';
+const secondaryBtn =
+  'px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors inline-flex items-center gap-1.5';
+
+const blankLine = (): OrderLine => ({ medicineId: '', quantity: 1, price: 0, tax: 5 });
+
+const labelize = (value: string) => value.replace(/_/g, ' ');
+
+function getPoBadgeVariant(status: PurchaseOrderStatus): 'warning' | 'info' | 'success' | 'danger' | 'neutral' {
+  if (status === 'completed') return 'success';
+  if (status === 'approved') return 'info';
+  if (status === 'partially_received') return 'warning';
+  if (status === 'pending_approval') return 'warning';
+  if (status === 'cancelled') return 'danger';
+  return 'neutral';
+}
+
+async function readPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error('Please select a valid image file (JPG, PNG, WebP).');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Could not read the selected image.'));
+      img.src = url;
+    });
+    const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not process image.');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const result = canvas.toDataURL('image/jpeg', 0.78);
+    if (result.length > 900000) throw new Error('Image is too large even after compression. Choose a smaller photo.');
+    return result;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ section }) => {
+  const {
+    vendors,
+    purchaseOrders,
+    addPurchaseOrder,
+    updatePurchaseOrderStatus,
+    goodsReceiptNotes,
+    addGoodsReceiptNote,
+    purchaseBills,
+    clearPurchaseBill,
+    pharmacyItems,
+  } = useHospital();
+  const { currentRole, currentUser } = useAuth();
+  const { showNotification } = useNotification();
+
+  const isAdmin = currentRole === 'super_admin';
+  const actor = `${currentUser.firstName} ${currentUser.lastName}`.trim();
+
+  // Shared UI states
+  const [searchTerm, setSearchTerm] = useState('');
+  const [poStatusFilter, setPoStatusFilter] = useState<'all' | 'pending_approval' | 'approved' | 'completed'>('all');
+  const [clearanceTab, setClearanceTab] = useState<'queue' | 'ledger'>('queue');
+  const [previewPhoto, setPreviewPhoto] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
+
+  // Modals
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [viewPo, setViewPo] = useState<PurchaseOrder | null>(null);
+  const [sharePo, setSharePo] = useState<PurchaseOrder | null>(null);
+  const [viewBillId, setViewBillId] = useState<string | null>(null);
+
+  // New PO form state
+  const [selectedVendorId, setSelectedVendorId] = useState('');
+  const [vendor, setVendor] = useState('');
+  const [contact, setContact] = useState('');
+  const [gstin, setGstin] = useState('');
+  const [delivery, setDelivery] = useState(isoToday());
+  const [paymentTerms, setPaymentTerms] = useState('Net 30 days');
+  const [poNotes, setPoNotes] = useState('');
+  const [lines, setLines] = useState<OrderLine[]>([blankLine()]);
+
+  // New GRN form state
+  const [poId, setPoId] = useState('');
+  const [receiptLines, setReceiptLines] = useState<ReceiptLine[]>([]);
+  const [invoiceNo, setInvoiceNo] = useState('');
+  const [grnNotes, setGrnNotes] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  // Filtered datasets scoped to pharmacy procurement workflow
+  const orders = useMemo(
+    () => purchaseOrders.filter((p) => p.department.toLowerCase().includes('pharmacy')),
+    [purchaseOrders]
+  );
+  const receipts = useMemo(
+    () => goodsReceiptNotes.filter((g) => orders.some((p) => p.id === g.poId)),
+    [goodsReceiptNotes, orders]
+  );
+  const bills = useMemo(
+    () =>
+      purchaseBills.filter(
+        (b) => b.requiresLedgerPosting || (b.poId && orders.some((p) => p.id === b.poId))
+      ),
+    [purchaseBills, orders]
+  );
+  const ledgerEntries = useMemo(
+    () => bills.filter((b) => Boolean(b.supplierLedgerPostedAt)),
+    [bills]
+  );
+
+  // Supplier-wise ledger aggregation
+  const supplierLedgerSummary = useMemo(() => {
+    const map = new Map<string, { vendorName: string; count: number; totalPayable: number; lastDate: string }>();
+    ledgerEntries.forEach((b) => {
+      const prev = map.get(b.vendorName);
+      if (prev) {
+        prev.count += 1;
+        prev.totalPayable += b.netPayable;
+        prev.lastDate = b.supplierLedgerPostedAt || prev.lastDate;
+      } else {
+        map.set(b.vendorName, {
+          vendorName: b.vendorName,
+          count: 1,
+          totalPayable: b.netPayable,
+          lastDate: b.supplierLedgerPostedAt || b.clearedAt || b.billDate,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [ledgerEntries]);
+
+  const selectedPo = orders.find((p) => p.id === poId);
+  const viewBill = purchaseBills.find((b) => b.id === viewBillId);
+
+  const remaining = (po: PurchaseOrder, itemId: string) => {
+    const ordered = po.items.find((i) => i.id === itemId)?.quantity || 0;
+    const received = receipts
+      .filter((g) => g.poId === po.id)
+      .reduce(
+        (sum, g) =>
+          sum + g.items.filter((i) => i.poItemId === itemId).reduce((n, i) => n + i.acceptedQty, 0),
+        0
+      );
+    return Math.max(0, ordered - received);
+  };
+
+  const updateLine = (index: number, patch: Partial<OrderLine>) =>
+    setLines((old) => old.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+  const updateReceipt = (index: number, patch: Partial<ReceiptLine>) =>
+    setReceiptLines((old) => old.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+
+  const subtotal = lines.reduce((n, l) => n + l.quantity * l.price, 0);
+  const tax = lines.reduce((n, l) => n + (l.quantity * l.price * l.tax) / 100, 0);
+
+  const openOrder = () => {
+    setSelectedVendorId('');
+    setVendor('');
+    setContact('');
+    setGstin('');
+    setDelivery(isoToday());
+    setPaymentTerms('Net 30 days');
+    setPoNotes('');
+    setLines([blankLine()]);
+    setError('');
+    setOrderOpen(true);
+  };
+
+  const handleVendorPick = (vendorId: string) => {
+    setSelectedVendorId(vendorId);
+    const v = vendors.find((item) => item.id === vendorId);
+    if (v) {
+      setVendor(v.name);
+      setContact(v.email || v.phone || '');
+      setGstin(v.gstin || '');
+    }
+  };
+
+  const saveOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !vendor.trim() ||
+      !lines.length ||
+      lines.some((l) => !l.medicineId || l.quantity < 1 || l.price < 0 || l.tax < 0 || l.tax > 100)
+    ) {
+      setError('Please enter a supplier name and valid medicine lines.');
+      return;
+    }
+    const items = lines.map((l, i) => {
+      const med = pharmacyItems.find((m) => m.id === l.medicineId)!;
+      const lineSub = l.quantity * l.price;
+      const lineTax = (lineSub * l.tax) / 100;
+      return {
+        id: `poi-${Date.now()}-${i}`,
+        itemName: med.name,
+        category: 'Pharmaceuticals' as const,
+        quantity: l.quantity,
+        unit: 'Units',
+        unitPrice: l.price,
+        taxRatePercent: l.tax,
+        taxAmount: lineTax,
+        totalPrice: lineSub + lineTax,
+      };
+    });
+    addPurchaseOrder({
+      poNumber: genNumber('PO'),
+      vendorName: vendor.trim(),
+      vendorContact: contact.trim(),
+      vendorGstin: gstin.trim(),
+      orderDate: today(),
+      expectedDeliveryDate: formatDate(delivery),
+      department: 'Central Hospital Pharmacy',
+      items,
+      subtotal,
+      taxTotal: tax,
+      discountTotal: 0,
+      grandTotal: subtotal + tax,
+      paymentTerms: paymentTerms.trim() || 'Net 30 days',
+      notes: poNotes.trim() || undefined,
+      status: 'pending_approval',
+      createdBy: actor,
+    });
+    setOrderOpen(false);
+    showNotification('Purchase order created and submitted for admin approval.', 'success');
+  };
+
+  const handleApprovePo = (po: PurchaseOrder) => {
+    updatePurchaseOrderStatus(po.id, 'approved', actor);
+    if (viewPo?.id === po.id) {
+      setViewPo({ ...po, status: 'approved', approvedBy: actor, approvedAt: today() });
+    }
+    showNotification(`Purchase Order ${po.poNumber} approved by ${actor}.`, 'success');
+  };
+
+  const choosePo = (id: string) => {
+    setPoId(id);
+    const po = orders.find((p) => p.id === id);
+    setReceiptLines(
+      po ? po.items.map((i) => ({ poItemId: i.id, quantity: remaining(po, i.id), batch: '', expiry: '' })) : []
+    );
+    setError('');
+  };
+
+  const openReceipt = () => {
+    setPoId('');
+    setReceiptLines([]);
+    setInvoiceNo('');
+    setGrnNotes('');
+    setPhoto('');
+    setError('');
+    setReceiptOpen(true);
+  };
+
+  const saveReceipt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPo || !['approved', 'partially_received'].includes(selectedPo.status)) {
+      setError('Select an approved purchase order.');
+      return;
+    }
+    if (!invoiceNo.trim()) {
+      setError('Enter the supplier invoice number.');
+      return;
+    }
+    if (!photo) {
+      setError('Upload the supplier invoice photo before submitting.');
+      return;
+    }
+    const active = receiptLines.filter((l) => l.quantity > 0);
+    if (
+      !active.length ||
+      receiptLines.some((l) => l.quantity < 0 || l.quantity > remaining(selectedPo, l.poItemId)) ||
+      active.some((l) => !l.batch.trim() || !l.expiry)
+    ) {
+      setError('Enter valid received quantities, batch numbers, and expiry dates.');
+      return;
+    }
+    const items: GrnItem[] = active.map((l, i) => {
+      const item = selectedPo.items.find((p) => p.id === l.poItemId)!;
+      return {
+        id: `grni-${Date.now()}-${i}`,
+        poItemId: item.id,
+        itemName: item.itemName,
+        orderedQty: item.quantity,
+        receivedQty: l.quantity,
+        acceptedQty: l.quantity,
+        rejectedQty: 0,
+        unit: item.unit,
+        unitPrice: item.unitPrice,
+        batchNumber: l.batch.trim(),
+        expiryDate: formatDate(l.expiry),
+        acceptedAmount: l.quantity * item.unitPrice,
+        rejectedAmount: 0,
+      };
+    });
+    addGoodsReceiptNote(
+      {
+        grnNumber: genNumber('GRN'),
+        poId: selectedPo.id,
+        poNumber: selectedPo.poNumber,
+        vendorName: selectedPo.vendorName,
+        invoiceOrChallanNo: invoiceNo.trim(),
+        supplierInvoicePhoto: photo,
+        receiptDate: today(),
+        receivedBy: actor,
+        inspectedBy: actor,
+        qcStatus: 'passed',
+        items,
+        totalAcceptedAmount: items.reduce((n, i) => n + i.acceptedAmount, 0),
+        totalRejectedAmount: 0,
+        status: 'inspected_accepted',
+        hasDebitNoteGenerated: false,
+        stockUpdated: true,
+        notes: grnNotes.trim() || undefined,
+      },
+      { autoInwardBill: true, pharmacyWorkflow: true }
+    );
+    setReceiptOpen(false);
+    showNotification('GRN inwarded! Stock updated and invoice sent to Purchase Clearance.', 'success');
+  };
+
+  const buildShareText = (po: PurchaseOrder) =>
+    [
+      `*Purchase Order: ${po.poNumber}*`,
+      `Supplier: ${po.vendorName}`,
+      po.vendorGstin ? `GSTIN: ${po.vendorGstin}` : '',
+      `Order Date: ${po.orderDate}`,
+      `Expected Delivery: ${po.expectedDeliveryDate}`,
+      `Approved By: ${po.approvedBy || 'Admin'}${po.approvedAt ? ` (${po.approvedAt})` : ''}`,
+      '',
+      'Items:',
+      ...po.items.map(
+        (i, idx) =>
+          `${idx + 1}. ${i.itemName} × ${i.quantity} ${i.unit} @ ${formatCurrency(i.unitPrice)} (+${i.taxRatePercent}% GST) = ${formatCurrency(i.totalPrice)}`
+      ),
+      '',
+      `Subtotal: ${formatCurrency(po.subtotal)}`,
+      `GST Total: ${formatCurrency(po.taxTotal)}`,
+      `Grand Total: ${formatCurrency(po.grandTotal)}`,
+      `Payment Terms: ${po.paymentTerms}`,
+    ]
+      .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+      .join('\n');
+
+  const getWhatsAppUrl = (po: PurchaseOrder) => {
+    const text = encodeURIComponent(buildShareText(po));
+    const contactDigits = (po.vendorContact || '').replace(/\D/g, '');
+    if (contactDigits.length >= 10 && !(po.vendorContact || '').includes('@')) {
+      const normalized = contactDigits.length === 10 ? `91${contactDigits}` : contactDigits;
+      return `https://wa.me/${normalized}?text=${text}`;
+    }
+    return `https://wa.me/?text=${text}`;
+  };
+
+  const getMailtoUrl = (po: PurchaseOrder) => {
+    const to = po.vendorContact?.includes('@') ? encodeURIComponent(po.vendorContact.trim()) : '';
+    const subject = encodeURIComponent(`Approved Purchase Order ${po.poNumber} - ${po.vendorName}`);
+    const body = encodeURIComponent(buildShareText(po));
+    return `mailto:${to}?subject=${subject}&body=${body}`;
+  };
+
+  const handleCopyShareText = async (po: PurchaseOrder) => {
+    try {
+      await navigator.clipboard.writeText(buildShareText(po));
+      showNotification(`Copied ${po.poNumber} details to clipboard.`, 'success');
+    } catch {
+      showNotification('Could not access clipboard. Use Email or WhatsApp share buttons.', 'info');
+    }
+  };
+
+  // Search filters
+  const q = searchTerm.trim().toLowerCase();
+  const filteredOrders = orders.filter((po) => {
+    if (poStatusFilter !== 'all') {
+      if (poStatusFilter === 'approved' && !['approved', 'partially_received'].includes(po.status)) {
+        return false;
+      } else if (poStatusFilter !== 'approved' && po.status !== poStatusFilter) {
+        return false;
+      }
+    }
+    if (!q) return true;
+    return (
+      po.poNumber.toLowerCase().includes(q) ||
+      po.vendorName.toLowerCase().includes(q) ||
+      (po.approvedBy || '').toLowerCase().includes(q)
+    );
+  });
+
+  const filteredReceipts = receipts.filter((g) => {
+    if (!q) return true;
+    return (
+      g.grnNumber.toLowerCase().includes(q) ||
+      (g.poNumber || '').toLowerCase().includes(q) ||
+      g.vendorName.toLowerCase().includes(q) ||
+      g.invoiceOrChallanNo.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredBills = bills.filter((b) => {
+    if (clearanceTab === 'ledger' && !b.supplierLedgerPostedAt) return false;
+    if (!q) return true;
+    return (
+      b.billNumber.toLowerCase().includes(q) ||
+      b.vendorName.toLowerCase().includes(q) ||
+      b.vendorInvoiceNo.toLowerCase().includes(q) ||
+      (b.grnNumber || '').toLowerCase().includes(q) ||
+      (b.poNumber || '').toLowerCase().includes(q)
+    );
+  });
+
+  // KPI metrics
+  const poPendingCount = orders.filter((p) => ['pending_approval', 'draft'].includes(p.status)).length;
+  const poApprovedCount = orders.filter((p) => ['approved', 'partially_received'].includes(p.status)).length;
+  const poCompletedCount = orders.filter((p) => p.status === 'completed').length;
+  const poTotalValue = orders.reduce((s, p) => s + p.grandTotal, 0);
+
+  const grnTotalValue = receipts.reduce((s, g) => s + g.totalAcceptedAmount, 0);
+  const grnWithPhotoCount = receipts.filter((g) => Boolean(g.supplierInvoicePhoto)).length;
+  const eligiblePosCount = orders.filter((p) => ['approved', 'partially_received'].includes(p.status)).length;
+
+  const pendingClearanceCount = bills.filter((b) => b.clearanceStatus === 'pending_clearance').length;
+  const clearedCount = bills.filter((b) => b.clearanceStatus === 'cleared').length;
+  const totalLedgerPayable = ledgerEntries.reduce((s, b) => s + b.netPayable, 0);
+
+  const sectionMeta = {
+    po: {
+      title: 'Purchase Orders',
+      subtitle: 'Create supplier purchase orders, get admin approval, and share approved POs via Email or WhatsApp.',
+      Icon: ClipboardList,
+    },
+    grn: {
+      title: 'Goods Receipt Note (GRN)',
+      subtitle: 'Receive goods against approved purchase orders, upload supplier invoice photos, and send to Purchase Clearance.',
+      Icon: PackageCheck,
+    },
+    clearance: {
+      title: 'Purchase Clearance & Supplier Ledger',
+      subtitle: 'Review GRN invoices & photos, approve clearance (Admin), and automatically post payables to the Supplier Ledger.',
+      Icon: ShieldCheck,
+    },
+  }[section];
+
+  const HeaderIcon = sectionMeta.Icon;
+
+  return (
+    <div className="space-y-6 font-sans">
+      {/* Clean Page Header (Add Patient UI style) */}
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+            <HeaderIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            {sectionMeta.title}
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">{sectionMeta.subtitle}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!isAdmin && (section === 'po' || section === 'clearance') && (
+            <span className="px-3 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-xs font-medium inline-flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5" />
+              Approval requires Admin role
+            </span>
+          )}
+          {section === 'po' && (
+            <button type="button" onClick={openOrder} className={primaryBtn}>
+              <PlusCircle className="w-4 h-4" />
+              New Purchase Order
+            </button>
+          )}
+          {section === 'grn' && (
+            <button type="button" onClick={openReceipt} className={primaryBtn}>
+              <PlusCircle className="w-4 h-4" />
+              Inward New GRN
+            </button>
+          )}
+          {section === 'clearance' && (
+            <button
+              type="button"
+              onClick={() => setClearanceTab(clearanceTab === 'queue' ? 'ledger' : 'queue')}
+              className="px-4 py-2 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-sm font-medium transition-colors inline-flex items-center gap-1.5"
+            >
+              {clearanceTab === 'queue' ? (
+                <>
+                  <BookOpen className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  View Supplier Ledger
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Back to Clearance Queue
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KPI StatCards per Section */}
+      {section === 'po' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard title="Total Orders" value={orders.length} subtitle="pharmacy procurement" icon={ClipboardList} color="blue" />
+          <StatCard title="Pending Approval" value={poPendingCount} subtitle="awaiting admin" icon={Clock} color="amber" />
+          <StatCard title="Approved / Open" value={poApprovedCount} subtitle="ready for GRN" icon={CheckCircle2} color="emerald" />
+          <StatCard title="Total PO Value" value={formatCurrency(poTotalValue)} subtitle={`${poCompletedCount} completed`} icon={IndianRupee} color="purple" />
+        </div>
+      )}
+
+      {section === 'grn' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard title="Total GRNs" value={receipts.length} subtitle="goods received notes" icon={PackageCheck} color="blue" />
+          <StatCard title="Open POs for GRN" value={eligiblePosCount} subtitle="approved orders" icon={ClipboardList} color="amber" />
+          <StatCard title="Invoices Uploaded" value={grnWithPhotoCount} subtitle="with photo proof" icon={ImageIcon} color="emerald" />
+          <StatCard title="Accepted Value" value={formatCurrency(grnTotalValue)} subtitle="stock inwarded" icon={IndianRupee} color="purple" />
+        </div>
+      )}
+
+      {section === 'clearance' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            title="Pending Clearance"
+            value={pendingClearanceCount}
+            subtitle="awaiting admin approval"
+            icon={Clock}
+            color="amber"
+            onClick={() => setClearanceTab('queue')}
+          />
+          <StatCard
+            title="Cleared Invoices"
+            value={clearedCount}
+            subtitle="approved bills"
+            icon={ShieldCheck}
+            color="emerald"
+            onClick={() => setClearanceTab('queue')}
+          />
+          <StatCard
+            title="Ledger Entries"
+            value={ledgerEntries.length}
+            subtitle="posted to suppliers"
+            icon={BookOpen}
+            color="blue"
+            onClick={() => setClearanceTab('ledger')}
+          />
+          <StatCard
+            title="Supplier Payable"
+            value={formatCurrency(totalLedgerPayable)}
+            subtitle={`${supplierLedgerSummary.length} supplier${supplierLedgerSummary.length === 1 ? '' : 's'}`}
+            icon={IndianRupee}
+            color="purple"
+            onClick={() => setClearanceTab('ledger')}
+          />
+        </div>
+      )}
+
+      {/* Search & Filter Toolbar */}
+      <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {section === 'po' && (
+          <div className="inline-flex flex-wrap p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 gap-1">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'pending_approval', label: 'Pending' },
+                { id: 'approved', label: 'Approved' },
+                { id: 'completed', label: 'Completed' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPoStatusFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  poStatusFilter === tab.id
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {section === 'clearance' && (
+          <div className="inline-flex p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 gap-1" role="tablist">
+            {(
+              [
+                { id: 'queue' as const, label: 'Purchase Clearance', count: bills.length },
+                { id: 'ledger' as const, label: 'Supplier Ledger', count: ledgerEntries.length },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={clearanceTab === tab.id}
+                onClick={() => setClearanceTab(tab.id)}
+                className={`px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors ${
+                  clearanceTab === tab.id
+                    ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200 tabular-nums leading-none">
+                  {tab.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {section === 'grn' && (
+          <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+            <PackageCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span>Submitting a GRN updates medicine stock and forwards the invoice to Purchase Clearance.</span>
+          </div>
+        )}
+
+        <div className="relative w-full sm:w-80">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            placeholder={
+              section === 'po'
+                ? 'Search PO number, supplier, approver...'
+                : section === 'grn'
+                ? 'Search GRN, PO, supplier, invoice...'
+                : 'Search bill, supplier, PO, GRN, invoice...'
+            }
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+
+      {/* Supplier-wise Ledger Summary Cards (visible in Supplier Ledger tab) */}
+      {section === 'clearance' && clearanceTab === 'ledger' && supplierLedgerSummary.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {supplierLedgerSummary.map((sup) => (
+            <div
+              key={sup.vendorName}
+              className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex items-start justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  Supplier Account
+                </p>
+                <p className="font-semibold text-zinc-900 dark:text-white text-sm mt-1 truncate">{sup.vendorName}</p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                  {sup.count} posted bill{sup.count === 1 ? '' : 's'} · Last: {sup.lastDate}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Net Payable</p>
+                <p className="text-base font-bold text-blue-700 dark:text-blue-300 tabular-nums mt-0.5">
+                  {formatCurrency(sup.totalPayable)}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Main Data Table Card */}
+      <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+        <div className="px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+          <h3 className="font-medium text-zinc-900 dark:text-white text-sm">
+            {section === 'po'
+              ? 'Pharmacy Purchase Orders Register'
+              : section === 'grn'
+              ? 'Goods Receipt Notes Register'
+              : clearanceTab === 'queue'
+              ? 'Purchase Clearance Queue'
+              : 'Approved Supplier Ledger Entries'}
+          </h3>
+          <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+            {section === 'po'
+              ? filteredOrders.length
+              : section === 'grn'
+              ? filteredReceipts.length
+              : filteredBills.length}{' '}
+            record
+            {(section === 'po'
+              ? filteredOrders.length
+              : section === 'grn'
+              ? filteredReceipts.length
+              : filteredBills.length) === 1
+              ? ''
+              : 's'}
+          </span>
+        </div>
+
+        <div className="overflow-auto max-h-[calc(100vh-380px)] min-h-[260px]">
+          {/* PURCHASE ORDERS TABLE */}
+          {section === 'po' && (
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
+                <tr>
+                  <th className="py-3 px-4 w-14 text-center">S.No</th>
+                  <th className="py-3 px-4">PO Number</th>
+                  <th className="py-3 px-4">Supplier</th>
+                  <th className="py-3 px-4">Order Date</th>
+                  <th className="py-3 px-4 text-center">Items</th>
+                  <th className="py-3 px-4 text-right">Total (₹)</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Approved By</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {filteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-14 px-4 text-center">
+                      <ClipboardList className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                        Create a new pharmacy purchase order to start the procurement workflow.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredOrders.map((po, idx) => (
+                    <tr key={po.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+                      <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{idx + 1}</td>
+                      <td className="py-3.5 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                        {po.poNumber}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <p className="font-medium text-zinc-900 dark:text-white">{po.vendorName}</p>
+                        {po.vendorContact && (
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate max-w-[180px]">
+                            {po.vendorContact}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
+                        {po.orderDate}
+                      </td>
+                      <td className="py-3.5 px-4 text-center tabular-nums">
+                        <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
+                          {po.items.length}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                        {formatCurrency(po.grandTotal)}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <Badge variant={getPoBadgeVariant(po.status)} size="sm">
+                          <span className="capitalize">{labelize(po.status)}</span>
+                        </Badge>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {po.approvedBy ? (
+                          <div>
+                            <p className="font-medium text-emerald-700 dark:text-emerald-400">{po.approvedBy}</p>
+                            {po.approvedAt && (
+                              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">{po.approvedAt}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-zinc-400 dark:text-zinc-600">—</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button type="button" className={secondaryBtn} onClick={() => setViewPo(po)}>
+                            <Eye className="w-3.5 h-3.5" />
+                            View
+                          </button>
+                          {isAdmin && ['pending_approval', 'draft'].includes(po.status) && (
+                            <button
+                              type="button"
+                              onClick={() => handleApprovePo(po)}
+                              className="px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1 transition-opacity"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Approve
+                            </button>
+                          )}
+                          {po.approvedBy && (
+                            <button
+                              type="button"
+                              onClick={() => setSharePo(po)}
+                              className="px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              Share
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {/* GRN TABLE */}
+          {section === 'grn' && (
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
+                <tr>
+                  <th className="py-3 px-4 w-14 text-center">S.No</th>
+                  <th className="py-3 px-4">GRN Number</th>
+                  <th className="py-3 px-4">PO Number</th>
+                  <th className="py-3 px-4">Supplier</th>
+                  <th className="py-3 px-4">Invoice No.</th>
+                  <th className="py-3 px-4 text-center">Invoice Photo</th>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4 text-right">Accepted Value</th>
+                  <th className="py-3 px-4">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {filteredReceipts.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-14 px-4 text-center">
+                      <PackageCheck className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                        Inward a GRN against an approved purchase order to complete receiving.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredReceipts.map((g, idx) => (
+                    <tr key={g.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+                      <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{idx + 1}</td>
+                      <td className="py-3.5 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                        {g.grnNumber}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                        {g.poNumber || '—'}
+                      </td>
+                      <td className="py-3.5 px-4 font-medium text-zinc-900 dark:text-white">{g.vendorName}</td>
+                      <td className="py-3.5 px-4 font-mono text-zinc-700 dark:text-zinc-300">{g.invoiceOrChallanNo}</td>
+                      <td className="py-3.5 px-4 text-center">
+                        {g.supplierInvoicePhoto ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewPhoto({
+                                url: g.supplierInvoicePhoto!,
+                                title: `Supplier Invoice · ${g.invoiceOrChallanNo}`,
+                                subtitle: `${g.vendorName} · ${g.grnNumber}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:border-blue-500 transition-colors"
+                            title="Click to preview invoice photo"
+                          >
+                            <img
+                              src={g.supplierInvoicePhoto}
+                              alt="Invoice"
+                              className="w-6 h-6 object-cover rounded"
+                            />
+                            <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">Preview</span>
+                          </button>
+                        ) : (
+                          <span className="text-zinc-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
+                        {g.receiptDate}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                        {formatCurrency(g.totalAcceptedAmount)}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <Badge variant="success" size="sm">
+                          <span className="capitalize">{labelize(g.status)}</span>
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {/* PURCHASE CLEARANCE / SUPPLIER LEDGER TABLE */}
+          {section === 'clearance' && (
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
+                {clearanceTab === 'ledger' ? (
+                  <tr>
+                    <th className="py-3 px-4 w-14 text-center">S.No</th>
+                    <th className="py-3 px-4">Posted Date</th>
+                    <th className="py-3 px-4">Bill Ref</th>
+                    <th className="py-3 px-4">Supplier</th>
+                    <th className="py-3 px-4">PO / GRN</th>
+                    <th className="py-3 px-4">Invoice &amp; Photo</th>
+                    <th className="py-3 px-4 text-right">Credit / Payable (₹)</th>
+                    <th className="py-3 px-4">Approved By</th>
+                  </tr>
+                ) : (
+                  <tr>
+                    <th className="py-3 px-4 w-14 text-center">S.No</th>
+                    <th className="py-3 px-4">Bill Number</th>
+                    <th className="py-3 px-4">Supplier</th>
+                    <th className="py-3 px-4">PO / GRN</th>
+                    <th className="py-3 px-4">Invoice &amp; Photo</th>
+                    <th className="py-3 px-4 text-right">Payable (₹)</th>
+                    <th className="py-3 px-4">Clearance Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                )}
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {filteredBills.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-14 px-4 text-center">
+                      {clearanceTab === 'ledger' ? (
+                        <BookOpen className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                      ) : (
+                        <ShieldCheck className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                      )}
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                        {clearanceTab === 'ledger'
+                          ? 'Approve pending purchase clearances as Admin to post entries into the Supplier Ledger.'
+                          : 'No supplier bills submitted from GRN yet.'}
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredBills.map((b, idx) => (
+                    <tr key={b.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+                      <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{idx + 1}</td>
+                      {clearanceTab === 'ledger' ? (
+                        <>
+                          <td className="py-3.5 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
+                            {b.supplierLedgerPostedAt}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                            {b.billNumber}
+                          </td>
+                          <td className="py-3.5 px-4 font-medium text-zinc-900 dark:text-white">{b.vendorName}</td>
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <div>{b.poNumber || '—'}</div>
+                            <div>{b.grnNumber || '—'}</div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-zinc-700 dark:text-zinc-300">{b.vendorInvoiceNo}</span>
+                              {b.supplierInvoicePhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewPhoto({
+                                      url: b.supplierInvoicePhoto!,
+                                      title: `Supplier Invoice · ${b.vendorInvoiceNo}`,
+                                      subtitle: `${b.vendorName} · ${b.billNumber}`,
+                                    })
+                                  }
+                                  className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" /> View
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                            {formatCurrency(b.netPayable)}
+                          </td>
+                          <td className="py-3.5 px-4 text-zinc-700 dark:text-zinc-300">{b.clearedBy || 'Admin'}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="py-3.5 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                            {b.billNumber}
+                          </td>
+                          <td className="py-3.5 px-4 font-medium text-zinc-900 dark:text-white">{b.vendorName}</td>
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <div>{b.poNumber || '—'}</div>
+                            <div>{b.grnNumber || '—'}</div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-zinc-700 dark:text-zinc-300">{b.vendorInvoiceNo}</span>
+                              {b.supplierInvoicePhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewPhoto({
+                                      url: b.supplierInvoicePhoto!,
+                                      title: `Supplier Invoice · ${b.vendorInvoiceNo}`,
+                                      subtitle: `${b.vendorName} · ${b.billNumber}`,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:border-blue-500 text-blue-600 dark:text-blue-400"
+                                >
+                                  <img
+                                    src={b.supplierInvoicePhoto}
+                                    alt="Invoice"
+                                    className="w-5 h-5 rounded object-cover"
+                                  />
+                                  <span className="text-[10px] font-medium">View</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                            {formatCurrency(b.netPayable)}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <Badge variant={b.clearanceStatus === 'cleared' ? 'success' : 'warning'} size="sm">
+                              <span className="capitalize">{labelize(b.clearanceStatus)}</span>
+                            </Badge>
+                            {b.supplierLedgerPostedAt && (
+                              <span className="block text-[10px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                Ledger Posted ({b.supplierLedgerPostedAt})
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button type="button" className={secondaryBtn} onClick={() => setViewBillId(b.id)}>
+                                <Eye className="w-3.5 h-3.5" />
+                                Review
+                              </button>
+                              {isAdmin && b.clearanceStatus === 'pending_clearance' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    clearPurchaseBill(
+                                      b.id,
+                                      actor,
+                                      'Approved after reviewing PO, GRN, and supplier invoice photo.'
+                                    );
+                                    showNotification(
+                                      `Clearance approved for ${b.billNumber} and Supplier Ledger updated.`,
+                                      'success'
+                                    );
+                                  }}
+                                  className="px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1 transition-opacity"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* Modal: New Purchase Order */}
+      <Modal
+        isOpen={orderOpen}
+        onClose={() => setOrderOpen(false)}
+        title="New Pharmacy Purchase Order"
+        subtitle="Select supplier and medicines. Submitted PO requires admin approval before sharing."
+        maxWidth="3xl"
+      >
+        <form className="space-y-4 font-sans" onSubmit={saveOrder}>
+          <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Supplier Details
+            </h3>
+            {vendors.length > 0 && (
+              <div>
+                <label className={labelCls}>Pick Existing Supplier (Optional)</label>
+                <SearchableSelect
+                  value={selectedVendorId}
+                  onChange={handleVendorPick}
+                  placeholder="Select from registered vendors or type below..."
+                  searchPlaceholder="Search supplier name..."
+                  options={vendors.map((v) => ({
+                    value: v.id,
+                    label: v.name,
+                    sublabel: [v.gstin, v.phone || v.email].filter(Boolean).join(' · '),
+                  }))}
+                />
+              </div>
+            )}
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>
+                  Supplier Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  required
+                  className={inputCls}
+                  placeholder="e.g. Cipla Distributors India"
+                  value={vendor}
+                  onChange={(e) => setVendor(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Email or WhatsApp Phone</label>
+                <input
+                  className={inputCls}
+                  placeholder="sales@supplier.com or +91 98450..."
+                  value={contact}
+                  onChange={(e) => setContact(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>GSTIN</label>
+                <input
+                  className={`${inputCls} font-mono`}
+                  placeholder="29AABCC1234D1Z5"
+                  value={gstin}
+                  onChange={(e) => setGstin(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>
+                  Expected Delivery <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  required
+                  type="date"
+                  className={inputCls}
+                  value={delivery}
+                  onChange={(e) => setDelivery(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>Payment Terms</label>
+                <input
+                  className={inputCls}
+                  value={paymentTerms}
+                  onChange={(e) => setPaymentTerms(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Notes (Optional)</label>
+                <input
+                  className={inputCls}
+                  placeholder="Urgent stock replenishment..."
+                  value={poNotes}
+                  onChange={(e) => setPoNotes(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                Medicine Order Lines ({lines.length})
+              </h3>
+              <button
+                type="button"
+                className={secondaryBtn}
+                onClick={() => setLines([...lines, blankLine()])}
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                Add Line
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {lines.map((l, i) => (
+                <div
+                  key={i}
+                  className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end pb-3 border-b border-zinc-200 dark:border-zinc-800 last:border-b-0 last:pb-0"
+                >
+                  <div className="col-span-2 sm:col-span-5">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Medicine #{i + 1} <span className="text-rose-500">*</span>
+                    </label>
+                    <SearchableSelect
+                      value={l.medicineId}
+                      onChange={(id) => {
+                        const med = pharmacyItems.find((m) => m.id === id);
+                        updateLine(i, { medicineId: id, price: med?.unitPrice || 0 });
+                      }}
+                      placeholder="Select medicine..."
+                      searchPlaceholder="Search brand or generic..."
+                      buttonClassName="py-2 text-xs"
+                      options={pharmacyItems.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
+                      }))}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">Qty</label>
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      className={`${inputCls} tabular-nums`}
+                      value={l.quantity}
+                      onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Rate (₹)
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      className={`${inputCls} tabular-nums`}
+                      value={l.price}
+                      onChange={(e) => updateLine(i, { price: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      GST %
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={`${inputCls} tabular-nums`}
+                      value={l.tax}
+                      onChange={(e) => updateLine(i, { tax: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-1 flex justify-end">
+                    {lines.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setLines(lines.filter((_, n) => n !== i))}
+                        className="p-2 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                        title="Remove line"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap justify-between items-center gap-2 text-xs">
+              <div className="text-zinc-500 dark:text-zinc-400 tabular-nums">
+                Subtotal: <strong className="text-zinc-800 dark:text-zinc-200">{formatCurrency(subtotal)}</strong> · GST:{' '}
+                <strong className="text-zinc-800 dark:text-zinc-200">{formatCurrency(tax)}</strong>
+              </div>
+              <div className="px-3 py-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-semibold text-blue-700 dark:text-blue-300 tabular-nums text-sm">
+                Grand Total: {formatCurrency(subtotal + tax)}
+              </div>
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md px-3 py-2">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+            <button type="button" className={secondaryBtn} onClick={() => setOrderOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className={primaryBtn}>
+              <CheckCircle2 className="w-4 h-4" />
+              Submit for Approval
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Inward GRN */}
+      <Modal
+        isOpen={receiptOpen}
+        onClose={() => setReceiptOpen(false)}
+        title="Inward Goods Receipt Note (GRN)"
+        subtitle="Select an approved PO, verify received batch/expiry, and upload the supplier invoice photo."
+        maxWidth="2xl"
+      >
+        <form className="space-y-4 font-sans" onSubmit={saveReceipt}>
+          <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
+            <div>
+              <label className={labelCls}>
+                Approved Purchase Order <span className="text-rose-500">*</span>
+              </label>
+              <SearchableSelect
+                value={poId}
+                onChange={choosePo}
+                placeholder="Select approved purchase order..."
+                searchPlaceholder="Search PO number or supplier..."
+                options={orders
+                  .filter((p) => ['approved', 'partially_received'].includes(p.status))
+                  .map((p) => ({
+                    value: p.id,
+                    label: `${p.poNumber} · ${p.vendorName}`,
+                    sublabel: `${p.items.length} item(s) · ${formatCurrency(p.grandTotal)} · ${labelize(p.status)}`,
+                  }))}
+              />
+            </div>
+
+            {selectedPo && (
+              <div className="space-y-3 pt-2">
+                {receiptLines.map((l, i) => {
+                  const poItem = selectedPo.items.find((p) => p.id === l.poItemId);
+                  const maxQty = remaining(selectedPo, l.poItemId);
+                  return (
+                    <div
+                      key={l.poItemId}
+                      className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-zinc-900 dark:text-white">{poItem?.itemName}</span>
+                        <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          Remaining: <strong>{maxQty}</strong> / {poItem?.quantity}
+                        </span>
+                      </div>
+                      <div className="grid sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Received Qty
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={maxQty}
+                            className={`${inputCls} tabular-nums`}
+                            value={l.quantity}
+                            onChange={(e) => updateReceipt(i, { quantity: Number(e.target.value) })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Batch No. {l.quantity > 0 && <span className="text-rose-500">*</span>}
+                          </label>
+                          <input
+                            required={l.quantity > 0}
+                            className={`${inputCls} font-mono`}
+                            placeholder="e.g. BTH-26-01"
+                            value={l.batch}
+                            onChange={(e) => updateReceipt(i, { batch: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Expiry Date {l.quantity > 0 && <span className="text-rose-500">*</span>}
+                          </label>
+                          <input
+                            required={l.quantity > 0}
+                            type="date"
+                            className={inputCls}
+                            value={l.expiry}
+                            onChange={(e) => updateReceipt(i, { expiry: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>
+                  Supplier Invoice Number <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  required
+                  className={`${inputCls} font-mono`}
+                  placeholder="e.g. INV-SUP-2026-884"
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>GRN Remarks (Optional)</label>
+                <input
+                  className={inputCls}
+                  placeholder="Box sealed & cold-chain verified"
+                  value={grnNotes}
+                  onChange={(e) => setGrnNotes(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelCls}>
+                Supplier Invoice Photo <span className="text-rose-500">*</span>
+              </label>
+              <label className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 hover:border-blue-500 rounded-lg p-4 cursor-pointer bg-zinc-50 dark:bg-zinc-900/50 transition-colors">
+                <UploadCloud className="w-6 h-6 text-blue-600 dark:text-blue-400 mb-1" />
+                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  {photoBusy ? 'Processing image...' : photo ? 'Change supplier invoice photo' : 'Click to upload supplier invoice photo'}
+                </span>
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  JPG, PNG, or WebP (auto-compressed)
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setPhotoBusy(true);
+                    setError('');
+                    try {
+                      setPhoto(await readPhoto(file));
+                    } catch (err) {
+                      setPhoto('');
+                      setError(err instanceof Error ? err.message : 'Image upload failed.');
+                    } finally {
+                      setPhotoBusy(false);
+                    }
+                  }}
+                />
+              </label>
+
+              {photo && (
+                <div className="mt-3 flex items-center gap-3 p-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: photo,
+                        title: `Invoice Preview · ${invoiceNo || 'New GRN'}`,
+                        subtitle: selectedPo?.vendorName,
+                      })
+                    }
+                    className="shrink-0 rounded overflow-hidden border border-zinc-200 dark:border-zinc-700 hover:ring-2 hover:ring-blue-500 transition-all"
+                  >
+                    <img src={photo} alt="Supplier invoice preview" className="w-16 h-16 object-cover" />
+                  </button>
+                  <div className="text-xs min-w-0 flex-1">
+                    <p className="font-medium text-emerald-700 dark:text-emerald-400">Invoice photo ready</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Click thumbnail to inspect full size before submitting.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPhoto('')}
+                    className="p-1.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    title="Remove photo"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md px-3 py-2">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+            <button type="button" className={secondaryBtn} onClick={() => setReceiptOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className={primaryBtn} disabled={!selectedPo || !photo || photoBusy}>
+              <CheckCircle2 className="w-4 h-4" />
+              Submit GRN to Purchase Clearance
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: View Purchase Order */}
+      {viewPo && (
+        <Modal
+          isOpen
+          onClose={() => setViewPo(null)}
+          title={`Purchase Order ${viewPo.poNumber}`}
+          subtitle={`${viewPo.vendorName} · Expected ${viewPo.expectedDeliveryDate}`}
+          maxWidth="2xl"
+        >
+          <div className="space-y-4 text-xs font-sans">
+            <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Supplier</span>
+                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewPo.vendorName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Status</span>
+                <div className="mt-0.5">
+                  <Badge variant={getPoBadgeVariant(viewPo.status)} size="sm">
+                    <span className="capitalize">{labelize(viewPo.status)}</span>
+                  </Badge>
+                </div>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Created By</span>
+                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewPo.createdBy}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Approved By</span>
+                <p className="font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  {viewPo.approvedBy || 'Awaiting approval'}
+                </p>
+                {viewPo.approvedAt && (
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">{viewPo.approvedAt}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                  <tr>
+                    <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                    <th className="py-2.5 px-3">Medicine</th>
+                    <th className="py-2.5 px-3 text-center">Qty</th>
+                    <th className="py-2.5 px-3 text-right">Rate</th>
+                    <th className="py-2.5 px-3 text-right">GST</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {viewPo.items.map((item, idx) => (
+                    <tr key={item.id}>
+                      <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                      <td className="py-2.5 px-3 font-medium text-zinc-900 dark:text-white">{item.itemName}</td>
+                      <td className="py-2.5 px-3 text-center tabular-nums">{item.quantity}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(item.unitPrice)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{item.taxRatePercent}%</td>
+                      <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                        {formatCurrency(item.totalPrice)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <div className="px-3 py-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 font-semibold text-sm tabular-nums">
+                Grand Total: {formatCurrency(viewPo.grandTotal)}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {isAdmin && ['pending_approval', 'draft'].includes(viewPo.status) && (
+                  <button type="button" onClick={() => handleApprovePo(viewPo)} className={primaryBtn}>
+                    <CheckCircle2 className="w-4 h-4" />
+                    Approve Purchase Order
+                  </button>
+                )}
+                {viewPo.approvedBy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const po = viewPo;
+                      setViewPo(null);
+                      setSharePo(po);
+                    }}
+                    className="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share PO
+                  </button>
+                )}
+                <button type="button" className={secondaryBtn} onClick={() => setViewPo(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Modal: Share Approved Purchase Order (Email & WhatsApp) */}
+      {sharePo && (
+        <Modal
+          isOpen
+          onClose={() => setSharePo(null)}
+          title={`Share Purchase Order ${sharePo.poNumber}`}
+          subtitle={`Approved by ${sharePo.approvedBy || 'Admin'} · Ready to send to ${sharePo.vendorName}`}
+          maxWidth="lg"
+        >
+          <div className="space-y-4 font-sans text-xs">
+            <div className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+                Message Preview
+              </p>
+              <pre className="whitespace-pre-wrap font-mono text-[11px] text-zinc-800 dark:text-zinc-200 leading-relaxed max-h-60 overflow-y-auto">
+                {buildShareText(sharePo)}
+              </pre>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <a
+                href={getMailtoUrl(sharePo)}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium transition-opacity"
+              >
+                <Mail className="w-4 h-4" />
+                Share via Email
+              </a>
+              <a
+                href={getWhatsAppUrl(sharePo)}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                Share via WhatsApp
+              </a>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => handleCopyShareText(sharePo)}
+                className={secondaryBtn}
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Details
+              </button>
+              <button type="button" className={secondaryBtn} onClick={() => setSharePo(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Modal: Review Purchase Clearance */}
+      {viewBill && (
+        <Modal
+          isOpen
+          onClose={() => setViewBillId(null)}
+          title={`Purchase Clearance · ${viewBill.billNumber}`}
+          subtitle={`${viewBill.vendorName} · Invoice ${viewBill.vendorInvoiceNo}`}
+          maxWidth="xl"
+        >
+          <div className="space-y-4 text-xs font-sans">
+            <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Supplier</span>
+                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewBill.vendorName}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">PO Number</span>
+                <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">{viewBill.poNumber || '—'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">GRN Number</span>
+                <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">{viewBill.grnNumber || '—'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Invoice No.</span>
+                <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">{viewBill.vendorInvoiceNo}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Status</span>
+                <div className="mt-0.5">
+                  <Badge variant={viewBill.clearanceStatus === 'cleared' ? 'success' : 'warning'} size="sm">
+                    <span className="capitalize">{labelize(viewBill.clearanceStatus)}</span>
+                  </Badge>
+                </div>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Approved By</span>
+                <p className="font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  {viewBill.clearedBy || 'Awaiting Admin Approval'}
+                </p>
+              </div>
+            </div>
+
+            {viewBill.supplierInvoicePhoto && (
+              <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    Uploaded Supplier Invoice Photo
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: viewBill.supplierInvoicePhoto!,
+                        title: `Supplier Invoice · ${viewBill.vendorInvoiceNo}`,
+                        subtitle: `${viewBill.vendorName} · ${viewBill.billNumber}`,
+                      })
+                    }
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                  >
+                    Open full screen
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewPhoto({
+                      url: viewBill.supplierInvoicePhoto!,
+                      title: `Supplier Invoice · ${viewBill.vendorInvoiceNo}`,
+                      subtitle: `${viewBill.vendorName} · ${viewBill.billNumber}`,
+                    })
+                  }
+                  className="w-full flex justify-center bg-zinc-50 dark:bg-zinc-900 rounded border border-zinc-200 dark:border-zinc-800 p-2 hover:border-blue-500 transition-colors"
+                >
+                  <img
+                    src={viewBill.supplierInvoicePhoto}
+                    alt="Supplier invoice"
+                    className="max-h-72 w-auto object-contain rounded"
+                  />
+                </button>
+              </div>
+            )}
+
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-2">
+              <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                <span>Subtotal (Accepted Goods)</span>
+                <span className="tabular-nums font-medium text-zinc-900 dark:text-white">
+                  {formatCurrency(viewBill.subtotal)}
+                </span>
+              </div>
+              <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                <span>GST / Tax</span>
+                <span className="tabular-nums">{formatCurrency(viewBill.taxAmount)}</span>
+              </div>
+              <div className="mt-2 p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-md flex items-center justify-between">
+                <span className="font-medium text-blue-900 dark:text-blue-200">Net Payable to Supplier</span>
+                <span className="text-lg font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                  {formatCurrency(viewBill.netPayable)}
+                </span>
+              </div>
+            </div>
+
+            {viewBill.supplierLedgerPostedAt && (
+              <div className="p-3 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  Posted to Supplier Ledger on <strong>{viewBill.supplierLedgerPostedAt}</strong> by{' '}
+                  <strong>{viewBill.clearedBy}</strong>.
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <button type="button" className={secondaryBtn} onClick={() => setViewBillId(null)}>
+                Close
+              </button>
+              {isAdmin && viewBill.clearanceStatus === 'pending_clearance' && (
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  onClick={() => {
+                    clearPurchaseBill(
+                      viewBill.id,
+                      actor,
+                      'Approved after review of PO, GRN and supplier invoice.'
+                    );
+                    setViewBillId(null);
+                    setClearanceTab('ledger');
+                    showNotification(
+                      'Purchase Clearance approved and Supplier Ledger entry created.',
+                      'success'
+                    );
+                  }}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Approve &amp; Post to Supplier Ledger
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Fullscreen Invoice Photo Preview Lightbox */}
+      <PhotoPreviewModal
+        isOpen={Boolean(previewPhoto)}
+        onClose={() => setPreviewPhoto(null)}
+        imageUrl={previewPhoto?.url || ''}
+        title={previewPhoto?.title}
+        subtitle={previewPhoto?.subtitle}
+      />
+    </div>
+  );
+};

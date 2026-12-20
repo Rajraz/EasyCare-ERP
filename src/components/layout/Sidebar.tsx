@@ -36,6 +36,9 @@ export type ActiveModule =
   | 'hrm'
   | 'doctor'
   | 'pharmacy'
+  | 'pharmacy_po'
+  | 'pharmacy_grn'
+  | 'pharmacy_clearance'
   | 'laboratory'
   | 'billing'
   | 'finance'
@@ -75,6 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [showLiveQueue, setShowLiveQueue] = useState(true);
+  const [pharmacyExpanded, setPharmacyExpanded] = useState(false);
 
   const occupiedBedsCount = beds.filter((b) => b.status === 'occupied').length;
   const lowStockMedsCount = pharmacyItems.filter((m) => m.stockQuantity <= m.reorderLevel).length;
@@ -134,11 +138,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         items: [
           {
             id: 'pharmacy',
-            label: 'Pharmacy & POS',
+            label: 'Pharmacy',
             icon: Pill,
             badge: lowStockMedsCount > 0 ? `${lowStockMedsCount}` : undefined,
             badgeColor: 'rose',
-            desc: 'Inventory & Dispensing',
+            desc: 'POS, Purchase Orders, GRN & Clearance',
           },
           {
             id: 'laboratory',
@@ -306,13 +310,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 {group.items.map((item) => {
                   const isAllowed = hasAccess(item.id);
-                  const isActive = activeModule === item.id;
+                  const pharmacySection = activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance';
+                  const isActive = activeModule === item.id || (item.id === 'pharmacy' && pharmacySection);
                   const Icon = item.icon;
 
                   const button = (
                     <button
                       key={item.id}
-                      onClick={() => handleItemClick(item.id)}
+                      onClick={() => {
+                        if (item.id === 'pharmacy') {
+                          if (compact) setIsCollapsed(false);
+                          setPharmacyExpanded(v => !v);
+                          if (!isActive) handleItemClick(item.id);
+                        } else handleItemClick(item.id);
+                      }}
                       aria-current={isActive ? 'page' : undefined}
                       title={!compact ? item.desc : undefined}
                       className={cn(
@@ -356,6 +367,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               {item.badge}
                             </span>
                           )}
+                          {item.id === 'pharmacy' &&
+                            (pharmacyExpanded || pharmacySection ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+                            ))}
                         </div>
                       )}
                     </button>
@@ -373,6 +390,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     );
                   }
 
+                  if (item.id === 'pharmacy') {
+                    return (
+                      <div key={item.id}>
+                        {button}
+                        {(pharmacyExpanded || pharmacySection) && (
+                          <div className="ml-5 pl-3 border-l border-zinc-200 dark:border-zinc-700 space-y-0.5 py-1">
+                            {([
+                              ['pharmacy', 'Pharmacy & POS'],
+                              ['pharmacy_po', 'Purchase Orders'],
+                              ['pharmacy_grn', 'Goods Receipt (GRN)'],
+                              ['pharmacy_clearance', 'Purchase Clearance'],
+                            ] as [ActiveModule, string][]).map(([id, label]) => (
+                              <button type="button" key={id} onClick={() => handleItemClick(id)}
+                                className={cn('block w-full text-left px-2 py-1.5 rounded text-xs',
+                                  activeModule === id ? 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 font-medium' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800')}>
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
                   return button;
                 })}
               </div>

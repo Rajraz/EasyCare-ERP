@@ -310,3 +310,77 @@ main .rounded-xl {
     display: none !important;
   }
 }
+
+/* Pharmacy invoice printing */
+#pharmacy-print-sheet {
+  display: none;
+}
+
+.invoice-table {
+  min-width: 680px;
+}
+
+@media print {
+  body.printing-pharmacy-invoice {
+    margin: 0 !important;
+    background: white !important;
+    color: #111 !important;
+  }
+
+  body.printing-pharmacy-invoice > :not(#pharmacy-print-sheet) {
+    display: none !important;
+  }
+
+  body.printing-pharmacy-invoice > #pharmacy-print-sheet {
+    display: block !important;
+    width: 100%;
+    color: #111;
+    font-family: Arial, sans-serif;
+  }
+
+  #pharmacy-print-sheet .invoice-paper {
+    border: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #111 !important;
+    font-size: 10pt;
+  }
+
+  #pharmacy-print-sheet .invoice-paper * {
+    color: #111 !important;
+    box-shadow: none !important;
+  }
+
+  #pharmacy-print-sheet .invoice-table-wrap {
+    overflow: visible !important;
+  }
+
+  #pharmacy-print-sheet .invoice-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+    font-size: 8pt;
+  }
+
+  #pharmacy-print-sheet .invoice-table th,
+  #pharmacy-print-sheet .invoice-table td {
+    padding: 5px 3px !important;
+    border-bottom: 1px solid #bbb;
+  }
+
+  #pharmacy-print-sheet .invoice-table thead {
+    display: table-header-group;
+  }
+
+  #pharmacy-print-sheet .invoice-table tr,
+  #pharmacy-print-sheet .invoice-heading,
+  #pharmacy-print-sheet .invoice-patient,
+  #pharmacy-print-sheet .invoice-totals,
+  #pharmacy-print-sheet .invoice-signature {
+    break-inside: avoid;
+  }
+
+  #pharmacy-print-sheet [data-invoice-actions] {
+    display: none !important;
+  }
+}

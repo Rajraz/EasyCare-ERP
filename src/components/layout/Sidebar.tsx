@@ -73,7 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { hasAccess, logout, currentUser } = useAuth();
-  const { patients, beds, pharmacyItems, labOrders, leaves, hospitalProfile, opdTokens } =
+  const { patients, beds, pharmacyItems, labOrders, leaves, hospitalProfile, opdTokens, purchaseBills } =
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -88,6 +88,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ).length;
   const waitingTokensCount = opdTokens.filter(
     (t) => t.status === 'waiting' || t.status === 'in_consultation'
+  ).length;
+  const pendingClearanceCount = purchaseBills.filter(
+    (b) =>
+      b.clearanceStatus === 'pending_clearance' &&
+      (b.requiresLedgerPosting || b.department?.toLowerCase().includes('pharmacy'))
   ).length;
 
   const navGroups: NavGroup[] = useMemo(
@@ -403,9 +408,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               ['pharmacy_clearance', 'Purchase Clearance'],
                             ] as [ActiveModule, string][]).map(([id, label]) => (
                               <button type="button" key={id} onClick={() => handleItemClick(id)}
-                                className={cn('block w-full text-left px-2 py-1.5 rounded text-xs',
+                                className={cn('w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between gap-2',
                                   activeModule === id ? 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 font-medium' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800')}>
-                                {label}
+                                <span className="truncate">{label}</span>
+                                {id === 'pharmacy_clearance' && pendingClearanceCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[10px] font-semibold leading-none tabular-nums">
+                                    {pendingClearanceCount}
+                                  </span>
+                                )}
                               </button>
                             ))}
                           </div>

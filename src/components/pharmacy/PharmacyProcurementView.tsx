@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClipboardList,
   PackageCheck,
@@ -25,7 +25,7 @@ import {
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
-import { GrnItem, PurchaseOrder, PurchaseOrderStatus } from '../../types/hospital';
+import { GoodsReceiptNote, GrnItem, PurchaseOrder, PurchaseOrderStatus } from '../../types/hospital';
 import { formatApprovalTimestamp, formatCurrency, formatDate } from '../../lib/utils';
 import { DEFAULT_PAYMENT_TERM, PAYMENT_TERMS_OPTIONS } from '../../lib/paymentTerms';
 import { printDocumentContent } from '../../lib/print';
@@ -76,7 +76,7 @@ async function readPhoto(file: File): Promise<string> {
       img.onerror = () => reject(new Error('Could not read the selected image.'));
       img.src = url;
     });
-    const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const scale = Math.min(1, 900 / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
@@ -85,8 +85,8 @@ async function readPhoto(file: File): Promise<string> {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const result = canvas.toDataURL('image/jpeg', 0.78);
-    if (result.length > 900000) throw new Error('Image is too large even after compression. Choose a smaller photo.');
+    const result = canvas.toDataURL('image/jpeg', 0.62);
+    if (result.length > 350000) throw new Error('Image is too large even after compression. Choose a smaller photo.');
     return result;
   } finally {
     URL.revokeObjectURL(url);
@@ -102,6 +102,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     goodsReceiptNotes,
     addGoodsReceiptNote,
     purchaseBills,
+    createPurchaseBillFromGrn,
     clearPurchaseBill,
     pharmacyItems,
     hospitalProfile,
@@ -122,6 +123,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const [orderOpen, setOrderOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [viewPo, setViewPo] = useState<PurchaseOrder | null>(null);
+  const [viewGrn, setViewGrn] = useState<GoodsReceiptNote | null>(null);
   const [sharePoId, setSharePoId] = useState<string | null>(null);
   const [viewBillId, setViewBillId] = useState<string | null>(null);
 
@@ -152,16 +154,59 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   // Always read the shared PO from live state so approval details are never stale.
   const sharePo = orders.find((p) => p.id === sharePoId) || null;
   const receipts = useMemo(
-    () => goodsReceiptNotes.filter((g) => orders.some((p) => p.id === g.poId)),
+    () =>
+      goodsReceiptNotes.filter((g) =>
+        orders.some((p) => p.id === g.poId || (g.poNumber && p.poNumber === g.poNumber))
+      ),
     [goodsReceiptNotes, orders]
   );
+
+  const syncedGrnIds = useRef<Set<string>>(new Set());
+  // Automatically backfill any pharmacy GRN missing its Purchase Clearance bill
+  // (for example from a prior session, zero-rate order, or localStorage quota drop).
+  useEffect(() => {
+    receipts.forEach((grn) => {
+      if (syncedGrnIds.current.has(grn.id)) return;
+      const isPharmacyLinked =
+        orders.some((p) => p.id === grn.poId || (grn.poNumber && p.poNumber === grn.poNumber));
+      if (!isPharmacyLinked) return;
+      const hasBill = purchaseBills.some(
+        (b) => b.grnId === grn.id || (b.grnNumber && b.grnNumber === grn.grnNumber)
+      );
+      if (!hasBill) {
+        syncedGrnIds.current.add(grn.id);
+        try {
+          createPurchaseBillFromGrn(grn.id, {
+            clearanceStatus: 'pending_clearance',
+            requiresLedgerPosting: true,
+            department: 'Central Hospital Pharmacy',
+          });
+        } catch (err) {
+          console.error('Failed to backfill purchase clearance bill for GRN:', grn.grnNumber, err);
+        }
+      }
+    });
+  }, [receipts, orders, purchaseBills, createPurchaseBillFromGrn]);
+
   const bills = useMemo(
     () =>
       purchaseBills.filter(
-        (b) => b.requiresLedgerPosting || (b.poId && orders.some((p) => p.id === b.poId))
+        (b) =>
+          b.requiresLedgerPosting ||
+          b.department?.toLowerCase().includes('pharmacy') ||
+          (b.poId && orders.some((p) => p.id === b.poId)) ||
+          (b.grnId && receipts.some((g) => g.id === b.grnId))
       ),
-    [purchaseBills, orders]
+    [purchaseBills, orders, receipts]
   );
+
+  const getBillInvoicePhoto = (bill: { supplierInvoicePhoto?: string; grnId?: string; grnNumber?: string }) => {
+    if (bill.supplierInvoicePhoto) return bill.supplierInvoicePhoto;
+    const matchedGrn = goodsReceiptNotes.find(
+      (g) => (bill.grnId && g.id === bill.grnId) || (bill.grnNumber && g.grnNumber === bill.grnNumber)
+    );
+    return matchedGrn?.supplierInvoicePhoto;
+  };
   const ledgerEntries = useMemo(
     () => bills.filter((b) => Boolean(b.supplierLedgerPostedAt)),
     [bills]
@@ -865,7 +910,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
           {/* GRN TABLE */}
           {section === 'grn' && (
-            <table className="w-full text-left text-xs min-w-[920px]">
+            <table className="w-full text-left text-xs min-w-[1040px]">
               <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
                 <tr>
                   <th className="py-3 px-4 w-14 text-center">S.No</th>
@@ -873,16 +918,19 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   <th className="py-3 px-4">PO Number</th>
                   <th className="py-3 px-4">Supplier</th>
                   <th className="py-3 px-4">Invoice No.</th>
+                  <th className="py-3 px-4 text-center">Ordered Qty</th>
+                  <th className="py-3 px-4 text-center">Received Qty</th>
                   <th className="py-3 px-4 text-center">Invoice Photo</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4 text-right">Accepted Value</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
                 {filteredReceipts.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-14 px-4 text-center">
+                    <td colSpan={12} className="py-14 px-4 text-center">
                       <PackageCheck className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
                       <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
@@ -891,8 +939,15 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     </td>
                   </tr>
                 ) : (
-                  filteredReceipts.map((g, idx) => (
-                    <tr key={g.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+                  filteredReceipts.map((g, idx) => {
+                    const totalOrderedQty = g.items.reduce((sum, item) => sum + (item.orderedQty || 0), 0);
+                    const totalReceivedQty = g.items.reduce((sum, item) => sum + (item.receivedQty || 0), 0);
+                    return (
+                    <tr
+                      key={g.id}
+                      onClick={() => setViewGrn(g)}
+                      className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer"
+                    >
                       <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{idx + 1}</td>
                       <td className="py-3.5 px-4 font-mono font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                         {g.grnNumber}
@@ -902,7 +957,23 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                       </td>
                       <td className="py-3.5 px-4 font-medium text-zinc-900 dark:text-white">{g.vendorName}</td>
                       <td className="py-3.5 px-4 font-mono text-zinc-700 dark:text-zinc-300">{g.invoiceOrChallanNo}</td>
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3.5 px-4 text-center tabular-nums">
+                        <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-semibold">
+                          {totalOrderedQty}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center tabular-nums">
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold ${
+                            totalReceivedQty >= totalOrderedQty
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {totalReceivedQty}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         {g.supplierInvoicePhoto ? (
                           <button
                             type="button"
@@ -938,8 +1009,15 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <span className="capitalize">{labelize(g.status)}</span>
                         </Badge>
                       </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" className={secondaryBtn} onClick={() => setViewGrn(g)}>
+                          <Eye className="w-3.5 h-3.5" />
+                          View
+                        </button>
+                      </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -991,7 +1069,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     </td>
                   </tr>
                 ) : (
-                  filteredBills.map((b, idx) => (
+                  filteredBills.map((b, idx) => {
+                    const invoicePhoto = getBillInvoicePhoto(b);
+                    return (
                     <tr key={b.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
                       <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{idx + 1}</td>
                       {clearanceTab === 'ledger' ? (
@@ -1010,12 +1090,12 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2">
                               <span className="font-mono text-zinc-700 dark:text-zinc-300">{b.vendorInvoiceNo}</span>
-                              {b.supplierInvoicePhoto && (
+                              {invoicePhoto && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setPreviewPhoto({
-                                      url: b.supplierInvoicePhoto!,
+                                      url: invoicePhoto,
                                       title: `Supplier Invoice · ${b.vendorInvoiceNo}`,
                                       subtitle: `${b.vendorName} · ${b.billNumber}`,
                                     })
@@ -1045,12 +1125,12 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2">
                               <span className="font-mono text-zinc-700 dark:text-zinc-300">{b.vendorInvoiceNo}</span>
-                              {b.supplierInvoicePhoto && (
+                              {invoicePhoto && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setPreviewPhoto({
-                                      url: b.supplierInvoicePhoto!,
+                                      url: invoicePhoto,
                                       title: `Supplier Invoice · ${b.vendorInvoiceNo}`,
                                       subtitle: `${b.vendorName} · ${b.billNumber}`,
                                     })
@@ -1058,7 +1138,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:border-blue-500 text-blue-600 dark:text-blue-400"
                                 >
                                   <img
-                                    src={b.supplierInvoicePhoto}
+                                    src={invoicePhoto}
                                     alt="Invoice"
                                     className="w-5 h-5 rounded object-cover"
                                   />
@@ -1111,7 +1191,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                         </>
                       )}
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1402,13 +1483,30 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                       key={l.poItemId}
                       className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md p-3 space-y-2"
                     >
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-zinc-900 dark:text-white">{poItem?.itemName}</span>
-                        <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">
-                          Remaining: <strong>{maxQty}</strong> / {poItem?.quantity}
-                        </span>
+                        <div className="flex items-center gap-2 tabular-nums">
+                          <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-[11px]">
+                            Ordered: <strong>{poItem?.quantity ?? 0}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 text-[11px]">
+                            Remaining: <strong>{maxQty}</strong>
+                          </span>
+                        </div>
                       </div>
-                      <div className="grid sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Ordered Qty
+                          </label>
+                          <input
+                            type="number"
+                            readOnly
+                            tabIndex={-1}
+                            className={`${inputCls} tabular-nums bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 cursor-not-allowed`}
+                            value={poItem?.quantity ?? 0}
+                          />
+                        </div>
                         <div>
                           <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                             Received Qty
@@ -1564,6 +1662,118 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
         </form>
       </Modal>
 
+      {/* Modal: View GRN Details (Ordered Qty vs Received Qty) */}
+      {viewGrn && (
+        <Modal
+          isOpen
+          onClose={() => setViewGrn(null)}
+          title={`GRN Details · ${viewGrn.grnNumber}`}
+          subtitle={`${viewGrn.vendorName}${viewGrn.poNumber ? ` · PO: ${viewGrn.poNumber}` : ''} · Invoice: ${viewGrn.invoiceOrChallanNo}`}
+          maxWidth="2xl"
+        >
+          <div className="space-y-4 text-xs font-sans">
+            <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">GRN Number</span>
+                <p className="font-mono font-semibold text-blue-600 dark:text-blue-400 mt-0.5">{viewGrn.grnNumber}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">PO Number</span>
+                <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">{viewGrn.poNumber || '—'}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Receipt Date</span>
+                <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">{viewGrn.receiptDate}</p>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Received By</span>
+                <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{viewGrn.receivedBy}</p>
+              </div>
+            </div>
+
+            <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-x-auto">
+              <table className="w-full text-left text-xs min-w-[680px]">
+                <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                  <tr>
+                    <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                    <th className="py-2.5 px-3">Medicine</th>
+                    <th className="py-2.5 px-3 text-center">Ordered Qty</th>
+                    <th className="py-2.5 px-3 text-center">Received Qty</th>
+                    <th className="py-2.5 px-3">Batch</th>
+                    <th className="py-2.5 px-3">Expiry</th>
+                    <th className="py-2.5 px-3 text-right">Rate</th>
+                    <th className="py-2.5 px-3 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {viewGrn.items.map((item, idx) => (
+                    <tr key={item.id}>
+                      <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                      <td className="py-2.5 px-3 font-medium text-zinc-900 dark:text-white">{item.itemName}</td>
+                      <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-zinc-800 dark:text-zinc-200">
+                        {item.orderedQty}
+                      </td>
+                      <td className="py-2.5 px-3 text-center tabular-nums">
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold ${
+                            item.receivedQty >= item.orderedQty
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {item.receivedQty}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-zinc-700 dark:text-zinc-300">{item.batchNumber}</td>
+                      <td className="py-2.5 px-3 tabular-nums text-zinc-600 dark:text-zinc-400">{item.expiryDate}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(item.unitPrice)}</td>
+                      <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                        {formatCurrency(item.acceptedAmount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {viewGrn.supplierInvoicePhoto && (
+              <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: viewGrn.supplierInvoicePhoto!,
+                        title: `Supplier Invoice · ${viewGrn.invoiceOrChallanNo}`,
+                        subtitle: `${viewGrn.vendorName} · ${viewGrn.grnNumber}`,
+                      })
+                    }
+                    className="shrink-0 rounded overflow-hidden border border-zinc-200 dark:border-zinc-700 hover:ring-2 hover:ring-blue-500"
+                  >
+                    <img src={viewGrn.supplierInvoicePhoto} alt="Supplier invoice" className="w-12 h-12 object-cover" />
+                  </button>
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-900 dark:text-white truncate">
+                      Invoice: <span className="font-mono">{viewGrn.invoiceOrChallanNo}</span>
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Click thumbnail to preview full size.</p>
+                  </div>
+                </div>
+                <span className="px-3 py-1.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-semibold text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+                  {formatCurrency(viewGrn.totalAcceptedAmount)}
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <button type="button" className={secondaryBtn} onClick={() => setViewGrn(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Modal: View / Print Purchase Order */}
       {viewPo && (
         <Modal
@@ -1679,7 +1889,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
       )}
 
       {/* Modal: Review Purchase Clearance */}
-      {viewBill && (
+      {viewBill && (() => {
+        const viewBillPhoto = getBillInvoicePhoto(viewBill);
+        return (
         <Modal
           isOpen
           onClose={() => setViewBillId(null)}
@@ -1721,7 +1933,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
               </div>
             </div>
 
-            {viewBill.supplierInvoicePhoto && (
+            {viewBillPhoto && (
               <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3">
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
@@ -1732,7 +1944,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     type="button"
                     onClick={() =>
                       setPreviewPhoto({
-                        url: viewBill.supplierInvoicePhoto!,
+                        url: viewBillPhoto,
                         title: `Supplier Invoice · ${viewBill.vendorInvoiceNo}`,
                         subtitle: `${viewBill.vendorName} · ${viewBill.billNumber}`,
                       })
@@ -1746,7 +1958,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   type="button"
                   onClick={() =>
                     setPreviewPhoto({
-                      url: viewBill.supplierInvoicePhoto!,
+                      url: viewBillPhoto,
                       title: `Supplier Invoice · ${viewBill.vendorInvoiceNo}`,
                       subtitle: `${viewBill.vendorName} · ${viewBill.billNumber}`,
                     })
@@ -1754,7 +1966,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   className="w-full flex justify-center bg-zinc-50 dark:bg-zinc-900 rounded border border-zinc-200 dark:border-zinc-800 p-2 hover:border-blue-500 transition-colors"
                 >
                   <img
-                    src={viewBill.supplierInvoicePhoto}
+                    src={viewBillPhoto}
                     alt="Supplier invoice"
                     className="max-h-72 w-auto object-contain rounded"
                   />
@@ -1820,7 +2032,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
             </div>
           </div>
         </Modal>
-      )}
+        );
+      })()}
 
       {/* Fullscreen Invoice Photo Preview Lightbox */}
       <PhotoPreviewModal

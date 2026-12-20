@@ -1298,8 +1298,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       createdAt: formatDate(new Date().toISOString()),
     };
 
-    // If autoInwardBill is requested and accepted amount > 0, generate and clear Inward Purchase Bill
-    if (options?.autoInwardBill && grnData.totalAcceptedAmount > 0) {
+    // If autoInwardBill is requested, generate Inward Purchase Bill (always for pharmacyWorkflow)
+    if (options?.autoInwardBill && (options?.pharmacyWorkflow || grnData.totalAcceptedAmount > 0)) {
       const subtotal = grnData.totalAcceptedAmount;
       const linkedPo = grnData.poId ? purchaseOrders.find((p) => p.id === grnData.poId) : undefined;
       const computedTaxFromPo =
@@ -1349,7 +1349,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         status: 'unpaid',
         clearanceStatus: options.pharmacyWorkflow ? 'pending_clearance' : 'cleared',
         ...(options.pharmacyWorkflow
-          ? { supplierInvoicePhoto: grnData.supplierInvoicePhoto, requiresLedgerPosting: true }
+          ? { requiresLedgerPosting: true }
           : {
               clearedBy: grnData.inspectedBy || 'Store In-Charge & Clearance Desk',
               clearedAt: grnData.receiptDate,
@@ -1735,8 +1735,11 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     clearedBy = 'Store In-Charge & Clearance Desk',
     notes?: string
   ): PurchaseBill => {
-    const bill = purchaseBills.find(b => b.id === billId);
-    if (bill?.requiresLedgerPosting && !bill.supplierLedgerPostedAt) {
+    const bill = purchaseBills.find((b) => b.id === billId);
+    const shouldPostToLedger = Boolean(
+      bill?.requiresLedgerPosting || bill?.department?.toLowerCase().includes('pharmacy')
+    );
+    if (bill && shouldPostToLedger && !bill.supplierLedgerPostedAt) {
       addTransaction({
         ref: 'AP-' + bill.billNumber,
         date: getTodayDateStr(),
@@ -1748,7 +1751,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
     }
     return updatePurchaseBill(billId, {
-      ...(bill?.requiresLedgerPosting ? { supplierLedgerPostedAt: bill.supplierLedgerPostedAt || getTodayDateStr() } : {}),
+      ...(shouldPostToLedger
+        ? {
+            requiresLedgerPosting: true,
+            supplierLedgerPostedAt: bill?.supplierLedgerPostedAt || getTodayDateStr(),
+          }
+        : {}),
       clearanceStatus: 'cleared',
       clearedBy,
       clearedAt: formatDate(new Date().toISOString()),

@@ -293,6 +293,12 @@ export const DoctorView: React.FC = () => {
         date: formatDate(new Date().toISOString()),
         diagnosis: diagnosis || 'Clinical Consultation',
         items: prescribedItems,
+        serviceFees: {
+          consultation: Math.max(0, Number(consultationFee) || 0),
+          dressing: Math.max(0, Number(dressingFee) || 0),
+          procedure: Math.max(0, Number(procedureFee) || 0),
+          other: Math.max(0, Number(otherFee) || 0),
+        },
         isDispensed: false,
         totalAmount,
       });

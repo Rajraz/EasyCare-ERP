@@ -316,6 +316,13 @@ export interface PrescriptionItem {
   instructions: string;
 }
 
+export interface PrescriptionFees {
+  consultation?: number;
+  dressing?: number;
+  procedure?: number;
+  other?: number;
+}
+
 export interface Prescription {
   id: string;
   patientId: string;
@@ -326,6 +333,7 @@ export interface Prescription {
   date: string;
   diagnosis: string;
   items: PrescriptionItem[];
+  serviceFees?: PrescriptionFees;
   isDispensed: boolean;
   dispensedDate?: string;
   totalAmount?: number;
@@ -359,6 +367,7 @@ export interface PharmacyBill {
   date: string;
   time: string;
   items: PharmacyBillItem[];
+  serviceFees?: PrescriptionFees;
   subtotal: number;
   discountAmount: number;
   cgstAmount: number;

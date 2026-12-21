@@ -18,6 +18,8 @@ import { cn } from '../../lib/utils';
 
 export interface PatientInwardFormData {
   name: string;
+  relationType: 'S/O' | 'D/O' | 'Spouse' | '';
+  guardianName: string;
   gender: 'Male' | 'Female' | 'Other' | '';
   age: string;
   dob: string;
@@ -312,6 +314,61 @@ export const NewPatientInwardPage: React.FC<NewPatientInwardPageProps> = ({
                   placeholder="Enter full name (e.g. Ramesh Sharma)"
                   className={cn(inputClass, 'pl-9')}
                 />
+              </div>
+            </div>
+
+            {/* S/O, D/O or Spouse Name */}
+            <div>
+              <label htmlFor="patient-guardian-name" className={labelClass}>
+                S/O, D/O or Spouse Name
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:w-64 shrink-0" role="group" aria-label="Relation type">
+                  {(['S/O', 'D/O', 'Spouse'] as const).map((rel) => {
+                    const active = formData.relationType === rel;
+                    return (
+                      <button
+                        key={rel}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            relationType: active ? '' : rel,
+                          }))
+                        }
+                        className={cn(
+                          'py-2 rounded-md border text-xs sm:text-sm font-medium transition-colors',
+                          active
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : 'bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                        )}
+                      >
+                        {rel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="relative flex-1">
+                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="patient-guardian-name"
+                    type="text"
+                    value={formData.guardianName}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, guardianName: e.target.value }))
+                    }
+                    placeholder={
+                      formData.relationType === 'S/O'
+                        ? "Enter father's name"
+                        : formData.relationType === 'D/O'
+                        ? "Enter father's name"
+                        : formData.relationType === 'Spouse'
+                        ? "Enter spouse's name"
+                        : 'Enter father / spouse name'
+                    }
+                    className={cn(inputClass, 'pl-9')}
+                  />
+                </div>
               </div>
             </div>
 
@@ -628,6 +685,14 @@ export const NewPatientInwardPage: React.FC<NewPatientInwardPageProps> = ({
                 <span className="text-zinc-500 dark:text-zinc-400">Name</span>
                 <span className="font-medium text-zinc-900 dark:text-white truncate max-w-[180px]">
                   {formData.name.trim() || '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  {formData.relationType || 'S/O / D/O / Spouse'}
+                </span>
+                <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate max-w-[180px]">
+                  {formData.guardianName.trim() || '—'}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">

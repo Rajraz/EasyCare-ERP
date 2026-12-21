@@ -21,6 +21,13 @@ import {
   ChevronDown,
   ChevronRight,
   CheckSquare,
+  ClipboardList,
+  PackageCheck,
+  ShieldCheck,
+  BookOpen,
+  CornerDownLeft,
+  TrendingUp,
+  Scale,
 } from 'lucide-react';
 import Drawer from '@mui/material/Drawer';
 import Tooltip from '@mui/material/Tooltip';
@@ -42,6 +49,14 @@ export type ActiveModule =
   | 'laboratory'
   | 'billing'
   | 'finance'
+  | 'finance_po'
+  | 'finance_grn'
+  | 'finance_debit_notes'
+  | 'finance_payables'
+  | 'finance_ledger'
+  | 'finance_bank'
+  | 'finance_pnl'
+  | 'finance_balance_sheet'
   | 'operations'
   | 'masters';
 
@@ -73,12 +88,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { hasAccess, logout, currentUser } = useAuth();
-  const { patients, beds, pharmacyItems, labOrders, leaves, hospitalProfile, opdTokens, purchaseBills } =
+  const { patients, beds, pharmacyItems, labOrders, leaves, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes } =
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [showLiveQueue, setShowLiveQueue] = useState(true);
-  const [pharmacyExpanded, setPharmacyExpanded] = useState(false);
+  const [pharmacyExpanded, setPharmacyExpanded] = useState(
+    () => activeModule === 'pharmacy' || activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance'
+  );
+  const [financeExpanded, setFinanceExpanded] = useState(
+    () =>
+      activeModule === 'finance' ||
+      activeModule === 'finance_po' ||
+      activeModule === 'finance_grn' ||
+      activeModule === 'finance_debit_notes' ||
+      activeModule === 'finance_payables' ||
+      activeModule === 'finance_ledger' ||
+      activeModule === 'finance_bank' ||
+      activeModule === 'finance_pnl' ||
+      activeModule === 'finance_balance_sheet'
+  );
 
   const occupiedBedsCount = beds.filter((b) => b.status === 'occupied').length;
   const lowStockMedsCount = pharmacyItems.filter((m) => m.stockQuantity <= m.reorderLevel).length;
@@ -316,7 +345,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {group.items.map((item) => {
                   const isAllowed = hasAccess(item.id);
                   const pharmacySection = activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance';
-                  const isActive = activeModule === item.id || (item.id === 'pharmacy' && pharmacySection);
+                  const financeSection =
+                    activeModule === 'finance_po' ||
+                    activeModule === 'finance_grn' ||
+                    activeModule === 'finance_debit_notes' ||
+                    activeModule === 'finance_payables' ||
+                    activeModule === 'finance_ledger' ||
+                    activeModule === 'finance_bank' ||
+                    activeModule === 'finance_pnl' ||
+                    activeModule === 'finance_balance_sheet';
+                  const isActive =
+                    activeModule === item.id ||
+                    (item.id === 'pharmacy' && pharmacySection) ||
+                    (item.id === 'finance' && financeSection);
                   const Icon = item.icon;
 
                   const button = (
@@ -324,11 +365,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       key={item.id}
                       onClick={() => {
                         if (item.id === 'pharmacy') {
-                          if (compact) setIsCollapsed(false);
-                          setPharmacyExpanded(v => !v);
-                          if (!isActive) handleItemClick(item.id);
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setPharmacyExpanded(true);
+                          } else {
+                            setPharmacyExpanded((v) => !v);
+                          }
+                        } else if (item.id === 'finance') {
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setFinanceExpanded(true);
+                          } else {
+                            setFinanceExpanded((v) => !v);
+                          }
                         } else handleItemClick(item.id);
                       }}
+                      aria-expanded={
+                        item.id === 'pharmacy'
+                          ? pharmacyExpanded
+                          : item.id === 'finance'
+                          ? financeExpanded
+                          : undefined
+                      }
                       aria-current={isActive ? 'page' : undefined}
                       title={!compact ? item.desc : undefined}
                       className={cn(
@@ -373,10 +431,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             </span>
                           )}
                           {item.id === 'pharmacy' &&
-                            (pharmacyExpanded || pharmacySection ? (
-                              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+                            (pharmacyExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
                             ) : (
-                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" />
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
+                            ))}
+                          {item.id === 'finance' &&
+                            (financeExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
                             ))}
                         </div>
                       )}
@@ -396,28 +460,149 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
 
                   if (item.id === 'pharmacy') {
+                    const subItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                      accent?: 'amber' | 'neutral';
+                    }[] = [
+                      { id: 'pharmacy', label: 'Pharmacy & POS', SubIcon: Pill },
+                      { id: 'pharmacy_po', label: 'Purchase Orders', SubIcon: ClipboardList },
+                      { id: 'pharmacy_grn', label: 'Goods Receipt (GRN)', SubIcon: PackageCheck },
+                      {
+                        id: 'pharmacy_clearance',
+                        label: 'Purchase Clearance',
+                        SubIcon: ShieldCheck,
+                        count: pendingClearanceCount,
+                        accent: 'amber',
+                      },
+                    ];
                     return (
-                      <div key={item.id}>
+                      <div key={item.id} className="space-y-1">
                         {button}
-                        {(pharmacyExpanded || pharmacySection) && (
-                          <div className="ml-5 pl-3 border-l border-zinc-200 dark:border-zinc-700 space-y-0.5 py-1">
-                            {([
-                              ['pharmacy', 'Pharmacy & POS'],
-                              ['pharmacy_po', 'Purchase Orders'],
-                              ['pharmacy_grn', 'Goods Receipt (GRN)'],
-                              ['pharmacy_clearance', 'Purchase Clearance'],
-                            ] as [ActiveModule, string][]).map(([id, label]) => (
-                              <button type="button" key={id} onClick={() => handleItemClick(id)}
-                                className={cn('w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between gap-2',
-                                  activeModule === id ? 'text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 font-medium' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800')}>
-                                <span className="truncate">{label}</span>
-                                {id === 'pharmacy_clearance' && pendingClearanceCount > 0 && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[10px] font-semibold leading-none tabular-nums">
-                                    {pendingClearanceCount}
+                        {pharmacyExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {subItems.map(({ id, label, SubIcon, count, accent }) => {
+                              const subActive = activeModule === id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={cn(
+                                        'w-3.5 h-3.5 shrink-0',
+                                        subActive
+                                          ? 'text-blue-600 dark:text-blue-400'
+                                          : 'text-zinc-400 dark:text-zinc-500'
+                                      )}
+                                    />
+                                    <span className="truncate">{label}</span>
                                   </span>
-                                )}
-                              </button>
-                            ))}
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span
+                                      className={cn(
+                                        'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                        accent === 'amber'
+                                          ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                                          : 'bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
+                                      )}
+                                    >
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (item.id === 'finance') {
+                    const financeSubItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = [
+                      { id: 'finance', label: 'Overview', SubIcon: LayoutDashboard },
+                      {
+                        id: 'finance_po',
+                        label: 'Purchase Orders',
+                        SubIcon: ClipboardList,
+                        count: purchaseOrders.length,
+                      },
+                      {
+                        id: 'finance_grn',
+                        label: 'All GRN',
+                        SubIcon: PackageCheck,
+                        count: goodsReceiptNotes.length,
+                      },
+                      {
+                        id: 'finance_debit_notes',
+                        label: 'Debit Notes',
+                        SubIcon: CornerDownLeft,
+                        count: debitNotes.length,
+                      },
+                      {
+                        id: 'finance_payables',
+                        label: 'Payable Bills',
+                        SubIcon: Receipt,
+                        count: purchaseBills.length,
+                      },
+                      { id: 'finance_ledger', label: 'Supplier Ledger', SubIcon: BookOpen },
+                      { id: 'finance_bank', label: 'Bank Statement', SubIcon: Landmark },
+                      { id: 'finance_pnl', label: 'P&L Statement', SubIcon: TrendingUp },
+                      { id: 'finance_balance_sheet', label: 'Balance Sheet', SubIcon: Scale },
+                    ];
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        {button}
+                        {financeExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {financeSubItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive = activeModule === id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={cn(
+                                        'w-3.5 h-3.5 shrink-0',
+                                        subActive
+                                          ? 'text-blue-600 dark:text-blue-400'
+                                          : 'text-zinc-400 dark:text-zinc-500'
+                                      )}
+                                    />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

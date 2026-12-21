@@ -31,6 +31,8 @@ import {
   Check,
   Activity,
   Receipt,
+  PauseCircle,
+  PlayCircle,
 } from 'lucide-react';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -105,7 +107,7 @@ export const DoctorView: React.FC = () => {
   const { currentUser } = useAuth();
   const { showNotification } = useNotification();
 
-  const [deskTab, setDeskTab] = useState<'pending' | 'completed'>('pending');
+  const [deskTab, setDeskTab] = useState<'pending' | 'on_hold' | 'completed'>('pending');
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
   const [receptionNotifiedMsg, setReceptionNotifiedMsg] = useState<string | null>(null);
 
@@ -317,10 +319,11 @@ export const DoctorView: React.FC = () => {
     }
 
     // 2. Dispatch Lab Orders if tests selected
+    const createdLabOrderIds: string[] = [];
     selectedLabTestIds.forEach((testId) => {
       const test = labTests.find((t) => t.id === testId);
       if (test) {
-        addLabOrder({
+        const created = addLabOrder({
           patientId: selectedAppointment.patientId,
           patientName: selectedAppointment.patientName,
           patientMrn: selectedAppointment.patientMrn,
@@ -332,6 +335,7 @@ export const DoctorView: React.FC = () => {
           unit: test.unit,
           price: test.price,
         });
+        createdLabOrderIds.push(created.id);
       }
     });
 
@@ -347,7 +351,16 @@ export const DoctorView: React.FC = () => {
     if (clinicalNotes.trim()) summaryParts.push(clinicalNotes.trim());
     const finalNotes = summaryParts.join(' | ') || undefined;
 
-    updateAppointmentStatus(selectedAppointment.id, 'completed', finalNotes);
+    const mergedLabIds = [
+      ...(selectedAppointment.labOrderIds || []),
+      ...createdLabOrderIds,
+    ];
+    updateAppointmentStatus(selectedAppointment.id, 'completed', finalNotes, {
+      holdReason: undefined,
+      heldAt: undefined,
+      consultationDraft: undefined,
+      ...(mergedLabIds.length > 0 ? { labOrderIds: mergedLabIds } : {}),
+    });
 
     const matchedToken = opdTokens.find(
       (t) =>
@@ -377,9 +390,111 @@ export const DoctorView: React.FC = () => {
     ? patients.find((p) => p.id === selectedAppointment.patientId)
     : null;
 
-  const pendingAppointments = appointments.filter((a) => a.status !== 'completed');
+  const handleHoldForLab = () => {
+    if (!selectedAppointment) return;
+    if (selectedLabTestIds.length === 0) {
+      showNotification('Select at least one lab diagnostic test to hold for lab results.', 'info');
+      return;
+    }
+
+    const doctorFullName = currentUser.firstName.startsWith('Dr.')
+      ? `${currentUser.firstName} ${currentUser.lastName}`
+      : `Dr. ${currentUser.firstName} ${currentUser.lastName}`;
+
+    const newLabIds: string[] = [];
+    const orderedTestNames: string[] = [];
+    selectedLabTestIds.forEach((testId) => {
+      const test = labTests.find((t) => t.id === testId);
+      if (test) {
+        const created = addLabOrder({
+          patientId: selectedAppointment.patientId,
+          patientName: selectedAppointment.patientName,
+          patientMrn: selectedAppointment.patientMrn,
+          doctorName: doctorFullName,
+          testId: test.id,
+          testName: test.name,
+          specimenType: test.specimenType,
+          normalRange: test.normalRange,
+          unit: test.unit,
+          price: test.price,
+        });
+        newLabIds.push(created.id);
+        orderedTestNames.push(test.name);
+      }
+    });
+
+    const summaryParts: string[] = [];
+    if (diagnosis.trim()) summaryParts.push(`Dx: ${diagnosis.trim()}`);
+    if (chiefComplaints.trim()) summaryParts.push(`C/O: ${chiefComplaints.trim()}`);
+    if (clinicalNotes.trim()) summaryParts.push(clinicalNotes.trim());
+    const draftNotes = summaryParts.join(' | ') || selectedAppointment.doctorNotes;
+
+    const heldAt = `${formatDate(new Date().toISOString())} ${new Date().toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })}`;
+
+    const mergedLabIds = [...(selectedAppointment.labOrderIds || []), ...newLabIds];
+
+    updateAppointmentStatus(selectedAppointment.id, 'on_hold', draftNotes, {
+      holdReason: `Awaiting Lab: ${orderedTestNames.join(', ')}`,
+      heldAt,
+      labOrderIds: mergedLabIds,
+      consultationDraft: {
+        chiefComplaints,
+        diagnosis,
+        clinicalNotes,
+        selectedAllergies,
+        personalHabits,
+        habitNotes,
+        pastConditions,
+        pastHistoryNotes,
+        hasSurgicalHistory,
+        surgeryName,
+        surgeryYear,
+        surgeryNotes,
+        familyHistoryItems,
+        familyHistoryNotes,
+        systemicHistory,
+        consultationFee,
+        dressingFee,
+        procedureFee,
+        otherFee,
+        prescribedItems,
+      },
+    });
+
+    showNotification(
+      `${selectedAppointment.patientName} placed On Hold. ${newLabIds.length} lab test(s) sent to Laboratory.`,
+      'info'
+    );
+    setSelectedLabTestIds([]);
+    setSelectedAppointment(null);
+    setReceptionNotifiedMsg(null);
+    setDeskTab('on_hold');
+  };
+
+  const pendingAppointments = appointments.filter(
+    (a) => a.status !== 'completed' && a.status !== 'on_hold' && a.status !== 'cancelled'
+  );
+  const onHoldAppointments = appointments.filter((a) => a.status === 'on_hold');
   const completedAppointments = appointments.filter((a) => a.status === 'completed');
-  const visibleAppointments = deskTab === 'pending' ? pendingAppointments : completedAppointments;
+  const visibleAppointments =
+    deskTab === 'pending'
+      ? pendingAppointments
+      : deskTab === 'on_hold'
+      ? onHoldAppointments
+      : completedAppointments;
+
+  const getAppointmentLabOrders = (apt: Appointment) => {
+    if (apt.labOrderIds && apt.labOrderIds.length > 0) {
+      return labOrders.filter((l) => apt.labOrderIds!.includes(l.id));
+    }
+    return labOrders.filter(
+      (l) => l.patientId === apt.patientId || l.patientMrn === apt.patientMrn
+    );
+  };
 
   const doctorDisplayName = currentUser.firstName.startsWith('Dr.')
     ? `${currentUser.firstName} ${currentUser.lastName}`
@@ -450,6 +565,40 @@ export const DoctorView: React.FC = () => {
     showNotification(notifyMsg, 'info');
   };
 
+  const handleResumeHeldPatient = (apt: Appointment) => {
+    const draft = apt.consultationDraft;
+    const patRecord = patients.find((p) => p.id === apt.patientId);
+    setSelectedAppointment({ ...apt, status: 'in_consultation' });
+    setChiefComplaints(draft?.chiefComplaints ?? apt.reason ?? '');
+    setDiagnosis(draft?.diagnosis ?? apt.doctorNotes ?? '');
+    setClinicalNotes(draft?.clinicalNotes ?? '');
+    setSelectedAllergies(
+      draft?.selectedAllergies ?? (patRecord?.allergies ? [...patRecord.allergies] : [])
+    );
+    setCustomAllergyInput('');
+    setPersonalHabits(draft?.personalHabits ?? []);
+    setHabitNotes(draft?.habitNotes ?? '');
+    setPastConditions(draft?.pastConditions ?? []);
+    setPastHistoryNotes(draft?.pastHistoryNotes ?? '');
+    setHasSurgicalHistory(draft?.hasSurgicalHistory ?? 'no');
+    setSurgeryName(draft?.surgeryName ?? '');
+    setSurgeryYear(draft?.surgeryYear ?? '');
+    setSurgeryNotes(draft?.surgeryNotes ?? '');
+    setFamilyHistoryItems(draft?.familyHistoryItems ?? []);
+    setFamilyHistoryNotes(draft?.familyHistoryNotes ?? '');
+    setSystemicHistory(
+      draft?.systemicHistory ?? { cvs: '', rs: '', cns: '', pa: '', ent: '', other: '' }
+    );
+    setConsultationFee(draft?.consultationFee ?? '500');
+    setDressingFee(draft?.dressingFee ?? '0');
+    setProcedureFee(draft?.procedureFee ?? '0');
+    setOtherFee(draft?.otherFee ?? '0');
+    setPrescribedItems(draft?.prescribedItems ?? []);
+    setSelectedLabTestIds([]);
+    setReceptionNotifiedMsg(null);
+    showNotification(`Resumed ${apt.patientName} from Lab Hold. Review results and complete consultation.`, 'info');
+  };
+
   const handleOpenCompletedDetails = (apt: Appointment) => {
     setSelectedAppointment(apt);
     setReceptionNotifiedMsg(null);
@@ -483,12 +632,12 @@ export const DoctorView: React.FC = () => {
             </p>
           </div>
 
-          {/* 2 Tab Buttons: Pending & Completed */}
-          <div className="inline-flex p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start sm:self-auto">
+          {/* 3 Tab Buttons: Pending, On Hold (Lab) & Completed */}
+          <div className="inline-flex flex-wrap p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start sm:self-auto gap-0.5">
             <button
               type="button"
               onClick={() => setDeskTab('pending')}
-              className={`px-4 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+              className={`px-3.5 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
                 deskTab === 'pending'
                   ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
@@ -503,8 +652,24 @@ export const DoctorView: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setDeskTab('on_hold')}
+              className={`px-3.5 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+                deskTab === 'on_hold'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-purple-500" />
+              <span>On Hold (Lab)</span>
+              <span className="px-1.5 py-0.5 rounded text-[11px] bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-400 tabular-nums leading-none">
+                {onHoldAppointments.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setDeskTab('completed')}
-              className={`px-4 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+              className={`px-3.5 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
                 deskTab === 'completed'
                   ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
@@ -520,7 +685,7 @@ export const DoctorView: React.FC = () => {
         </div>
 
         {/* Summary KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="Total Queue"
             value={appointments.length}
@@ -537,6 +702,14 @@ export const DoctorView: React.FC = () => {
             onClick={() => setDeskTab('pending')}
           />
           <StatCard
+            title="On Hold (Lab)"
+            value={onHoldAppointments.length}
+            subtitle="awaiting lab reports"
+            icon={FlaskConical}
+            color="purple"
+            onClick={() => setDeskTab('on_hold')}
+          />
+          <StatCard
             title="Completed"
             value={completedAppointments.length}
             subtitle="consultations finished"
@@ -546,12 +719,16 @@ export const DoctorView: React.FC = () => {
           />
         </div>
 
-        {/* Patients Queue Table (Pending / Completed) */}
+        {/* Patients Queue Table (Pending / On Hold / Completed) */}
         <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+          <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-medium text-zinc-900 dark:text-white">
-                {deskTab === 'pending' ? 'Pending Patients' : 'Completed Patients'}
+                {deskTab === 'pending'
+                  ? 'Pending Patients'
+                  : deskTab === 'on_hold'
+                  ? 'Patients On Hold (Lab Diagnostics)'
+                  : 'Completed Patients'}
               </h2>
               <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
                 {visibleAppointments.length}
@@ -560,6 +737,8 @@ export const DoctorView: React.FC = () => {
             <span className="text-xs text-zinc-500 dark:text-zinc-400">
               {deskTab === 'pending'
                 ? 'Click Call to Cabin to notify reception and open patient details'
+                : deskTab === 'on_hold'
+                ? 'Click Resume & Complete once lab reports are ready'
                 : 'Click any row to view completed patient details'}
             </span>
           </div>
@@ -590,6 +769,8 @@ export const DoctorView: React.FC = () => {
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                         {deskTab === 'pending'
                           ? 'No pending patients in your queue right now.'
+                          : deskTab === 'on_hold'
+                          ? 'No patients currently on hold for lab diagnostics.'
                           : 'No completed consultations yet.'}
                       </p>
                     </td>
@@ -597,16 +778,23 @@ export const DoctorView: React.FC = () => {
                 ) : (
                   visibleAppointments.map((apt, idx) => {
                     const pat = patients.find((p) => p.id === apt.patientId);
+                    const aptLabs = deskTab === 'on_hold' ? getAppointmentLabOrders(apt) : [];
+                    const readyLabsCount = aptLabs.filter(
+                      (l) => l.status === 'completed' || l.status === 'verified'
+                    ).length;
+                    const allLabsReady = aptLabs.length > 0 && readyLabsCount === aptLabs.length;
                     return (
                       <tr
                         key={apt.id}
                         onClick={() => {
                           if (deskTab === 'completed') {
                             handleOpenCompletedDetails(apt);
+                          } else if (deskTab === 'on_hold') {
+                            handleResumeHeldPatient(apt);
                           }
                         }}
                         className={`hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors ${
-                          deskTab === 'completed' ? 'cursor-pointer' : ''
+                          deskTab !== 'pending' ? 'cursor-pointer' : ''
                         }`}
                       >
                         <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
@@ -645,31 +833,48 @@ export const DoctorView: React.FC = () => {
                             </div>
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 max-w-[260px]">
+                        <td className="py-3.5 px-4 max-w-[280px]">
                           <p className="text-zinc-700 dark:text-zinc-300 truncate">
-                            {deskTab === 'completed' && apt.doctorNotes
+                            {deskTab === 'on_hold'
+                              ? apt.holdReason || apt.doctorNotes || apt.reason
+                              : deskTab === 'completed' && apt.doctorNotes
                               ? apt.doctorNotes
                               : apt.reason}
                           </p>
+                          {deskTab === 'on_hold' && aptLabs.length > 0 && (
+                            <p className="text-[11px] mt-0.5 text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                              <FlaskConical className="w-3 h-3 text-purple-500" />
+                              <span>
+                                {readyLabsCount}/{aptLabs.length} lab report{aptLabs.length === 1 ? '' : 's'} ready
+                              </span>
+                              {apt.heldAt && <span>· Held {apt.heldAt}</span>}
+                            </p>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap text-zinc-600 dark:text-zinc-400 tabular-nums">
                           {apt.timeSlot}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <Badge
-                            variant={
-                              apt.status === 'in_consultation'
-                                ? 'info'
-                                : apt.status === 'checked_in'
-                                ? 'warning'
-                                : apt.status === 'completed'
-                                ? 'success'
-                                : 'neutral'
-                            }
-                            size="sm"
-                          >
-                            {apt.status.replace('_', ' ')}
-                          </Badge>
+                          {deskTab === 'on_hold' ? (
+                            <Badge variant={allLabsReady ? 'success' : 'purple'} size="sm">
+                              {allLabsReady ? 'Lab Ready' : 'On Hold'}
+                            </Badge>
+                          ) : (
+                            <Badge
+                              variant={
+                                apt.status === 'in_consultation'
+                                  ? 'info'
+                                  : apt.status === 'checked_in'
+                                  ? 'warning'
+                                  : apt.status === 'completed'
+                                  ? 'success'
+                                  : 'neutral'
+                              }
+                              size="sm"
+                            >
+                              {apt.status.replace('_', ' ')}
+                            </Badge>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           {deskTab === 'pending' ? (
@@ -683,6 +888,18 @@ export const DoctorView: React.FC = () => {
                             >
                               <Bell className="w-3.5 h-3.5" />
                               Call to Cabin
+                            </button>
+                          ) : deskTab === 'on_hold' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleResumeHeldPatient(apt);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-gradient-to-br from-purple-600 to-purple-700 hover:opacity-90 text-white text-xs font-medium transition-opacity"
+                            >
+                              <PlayCircle className="w-3.5 h-3.5" />
+                              Resume &amp; Complete
                             </button>
                           ) : (
                             <button
@@ -997,6 +1214,66 @@ export const DoctorView: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-6">
+              {/* Ordered Lab Results Card (when resuming a patient held for lab diagnostics) */}
+              {selectedAppointment.labOrderIds && selectedAppointment.labOrderIds.length > 0 && (() => {
+                const orderedLabs = getAppointmentLabOrders(selectedAppointment);
+                return (
+                  <div className="bg-white dark:bg-zinc-950 border border-purple-200 dark:border-purple-900/70 rounded-lg overflow-hidden">
+                    <div className="border-b border-purple-200 dark:border-purple-900/70 px-5 py-3.5 bg-purple-50/70 dark:bg-purple-950/30 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <FlaskConical className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                        <h3 className="text-sm font-medium text-zinc-900 dark:text-white">
+                          Ordered Lab Diagnostics &amp; Results ({orderedLabs.length})
+                        </h3>
+                      </div>
+                      {selectedAppointment.heldAt && (
+                        <span className="text-[11px] text-purple-700 dark:text-purple-300">
+                          Held since {selectedAppointment.heldAt}
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {orderedLabs.map((ord) => {
+                        const isReady = ord.status === 'completed' || ord.status === 'verified';
+                        return (
+                          <div
+                            key={ord.id}
+                            className="p-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/50 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-zinc-900 dark:text-white">{ord.testName}</span>
+                              <Badge variant={isReady ? 'success' : ord.status === 'processing' ? 'info' : 'warning'} size="sm">
+                                {ord.status.replace('_', ' ')}
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono">
+                              {ord.orderNumber} · {ord.specimenType}
+                            </p>
+                            {isReady && ord.resultValue ? (
+                              <div
+                                className={`mt-1 px-2.5 py-1.5 rounded text-xs font-medium ${
+                                  ord.isAbnormal
+                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
+                                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                                }`}
+                              >
+                                Result: <strong>{ord.resultValue} {ord.unit}</strong>
+                                {ord.normalRange ? ` (Normal: ${ord.normalRange})` : ''}
+                                {ord.isAbnormal ? ' · Abnormal' : ''}
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                                Awaiting laboratory result...
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Chief Complaint Container */}
               <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
                 <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/50 flex items-center gap-2">
@@ -1571,25 +1848,33 @@ export const DoctorView: React.FC = () => {
                   </div>
 
                   {selectedLabTestIds.length > 0 && (
-                    <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md flex items-center justify-between text-xs">
-                      <span className="text-zinc-600 dark:text-zinc-400">
-                        Total Diagnostic Test Charges:{' '}
-                        <strong className="font-semibold text-zinc-900 dark:text-white tabular-nums">
-                          {formatCurrency(
-                            selectedLabTestIds.reduce((sum, id) => {
-                              const t = labTests.find((x) => x.id === id);
-                              return sum + (t ? t.price : 0);
-                            }, 0)
-                          )}
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedLabTestIds([])}
-                        className="text-xs text-rose-600 dark:text-rose-400 hover:underline font-medium"
-                      >
-                        Clear All Tests
-                      </button>
+                    <div className="space-y-2">
+                      <div className="p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md flex items-center justify-between text-xs">
+                        <span className="text-zinc-600 dark:text-zinc-400">
+                          Total Diagnostic Test Charges:{' '}
+                          <strong className="font-semibold text-zinc-900 dark:text-white tabular-nums">
+                            {formatCurrency(
+                              selectedLabTestIds.reduce((sum, id) => {
+                                const t = labTests.find((x) => x.id === id);
+                                return sum + (t ? t.price : 0);
+                              }, 0)
+                            )}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLabTestIds([])}
+                          className="text-xs text-rose-600 dark:text-rose-400 hover:underline font-medium"
+                        >
+                          Clear All Tests
+                        </button>
+                      </div>
+                      <div className="p-3 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/70 rounded-md text-xs text-purple-800 dark:text-purple-300 flex items-center gap-2">
+                        <PauseCircle className="w-4 h-4 shrink-0" />
+                        <span>
+                          Lab test(s) selected — click <strong>Hold for Lab</strong> below to dispatch tests to the Laboratory and hold this patient until reports are ready, or complete consultation now.
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1675,6 +1960,16 @@ export const DoctorView: React.FC = () => {
                   >
                     Cancel
                   </button>
+                  {selectedLabTestIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleHoldForLab}
+                      className="px-4 py-2 text-sm font-medium rounded bg-gradient-to-br from-purple-600 to-purple-700 hover:opacity-90 text-white transition-opacity inline-flex items-center gap-2"
+                    >
+                      <PauseCircle className="w-4 h-4" />
+                      Hold for Lab ({selectedLabTestIds.length})
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleCompleteConsultation}

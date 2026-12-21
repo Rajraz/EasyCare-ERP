@@ -177,6 +177,8 @@ export interface Patient {
   mrn: string;
   firstName: string;
   lastName: string;
+  relationType?: 'S/O' | 'D/O' | 'Spouse' | '';
+  guardianName?: string;
   gender: 'Male' | 'Female' | 'Other';
   dob: string;
   age: number;
@@ -220,7 +222,37 @@ export interface Bed {
   dailyRate: number;
 }
 
-export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_consultation' | 'completed' | 'cancelled';
+export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_consultation' | 'on_hold' | 'completed' | 'cancelled';
+
+export interface ConsultationDraft {
+  chiefComplaints?: string;
+  diagnosis?: string;
+  clinicalNotes?: string;
+  selectedAllergies?: string[];
+  personalHabits?: string[];
+  habitNotes?: string;
+  pastConditions?: string[];
+  pastHistoryNotes?: string;
+  hasSurgicalHistory?: 'no' | 'yes';
+  surgeryName?: string;
+  surgeryYear?: string;
+  surgeryNotes?: string;
+  familyHistoryItems?: string[];
+  familyHistoryNotes?: string;
+  systemicHistory?: {
+    cvs: string;
+    rs: string;
+    cns: string;
+    pa: string;
+    ent: string;
+    other: string;
+  };
+  consultationFee?: string;
+  dressingFee?: string;
+  procedureFee?: string;
+  otherFee?: string;
+  prescribedItems?: PrescriptionItem[];
+}
 
 export interface Appointment {
   id: string;
@@ -243,6 +275,10 @@ export interface Appointment {
     weight: string;
   };
   doctorNotes?: string;
+  holdReason?: string;
+  heldAt?: string;
+  labOrderIds?: string[];
+  consultationDraft?: ConsultationDraft;
 }
 
 // ==========================================

@@ -79,6 +79,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
 
   const createEmptyFormData = (): PatientInwardFormData => ({
     name: '',
+    relationType: '',
+    guardianName: '',
     gender: 'Male',
     age: '',
     dob: '',
@@ -126,6 +128,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
     const fullName = [patient.firstName, patient.lastName].filter(Boolean).join(' ').trim();
     setFormData({
       name: fullName,
+      relationType: patient.relationType || '',
+      guardianName: patient.guardianName || '',
       gender: patient.gender || 'Male',
       age: patient.age ? String(patient.age) : '',
       dob: patient.dob ? formatDate(patient.dob) : '',
@@ -162,6 +166,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
     const matchesSearch =
       !q ||
       `${p.firstName} ${p.lastName}`.toLowerCase().includes(q) ||
+      (p.guardianName || '').toLowerCase().includes(q) ||
       p.mrn.toLowerCase().includes(q) ||
       p.phone.toLowerCase().includes(q) ||
       (p.emergencyContactPhone || '').toLowerCase().includes(q) ||
@@ -255,6 +260,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
     const payload = {
       firstName,
       lastName,
+      relationType: formData.relationType,
+      guardianName: formData.guardianName.trim(),
       gender: formData.gender as 'Male' | 'Female' | 'Other',
       dob: rawDob ? formatDate(rawDob) : '',
       age,
@@ -503,7 +510,7 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
           <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search name, MRN, phone, emergency, address..."
+            placeholder="Search name, S/O or D/O/Spouse, MRN, phone, address..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-4 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
@@ -678,6 +685,12 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                             <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                               {patient.mrn}
                             </span>
+                            {patient.guardianName && (
+                              <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 truncate max-w-[200px]">
+                                {patient.relationType ? `${patient.relationType} ` : ''}
+                                {patient.guardianName}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -855,6 +868,10 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
                 { label: 'Gender', value: activeEmrPatient.gender || '—' },
+                {
+                  label: activeEmrPatient.relationType || 'S/O, D/O / Spouse',
+                  value: activeEmrPatient.guardianName || '—',
+                },
                 {
                   label: 'Age',
                   value: activeEmrPatient.age > 0 ? `${activeEmrPatient.age} yrs` : '—',

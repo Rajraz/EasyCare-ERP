@@ -21,6 +21,7 @@ import {
   Building2,
   AlertCircle,
   Printer,
+  ArrowLeft,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
@@ -55,7 +56,7 @@ const secondaryBtn =
 
 const blankLine = (): OrderLine => ({ medicineId: '', quantity: 1, price: 0, tax: 5 });
 
-const labelize = (value: string) => value.replace(/_/g, ' ');
+const labelize = (value?: string) => (value || '').replace(/_/g, ' ');
 
 function getPoBadgeVariant(status: PurchaseOrderStatus): 'warning' | 'info' | 'success' | 'danger' | 'neutral' {
   if (status === 'completed') return 'success';
@@ -135,7 +136,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const [delivery, setDelivery] = useState(isoToday());
   const [paymentTerms, setPaymentTerms] = useState(DEFAULT_PAYMENT_TERM);
   const [poNotes, setPoNotes] = useState('');
-  const [lines, setLines] = useState<OrderLine[]>([blankLine()]);
+  const [lines, setLines] = useState<OrderLine[]>([]);
 
   // New GRN form state
   const [poId, setPoId] = useState('');
@@ -148,14 +149,14 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
   // Filtered datasets scoped to pharmacy procurement workflow
   const orders = useMemo(
-    () => purchaseOrders.filter((p) => p.department.toLowerCase().includes('pharmacy')),
+    () => (purchaseOrders || []).filter((p) => (p.department || '').toLowerCase().includes('pharmacy')),
     [purchaseOrders]
   );
   // Always read the shared PO from live state so approval details are never stale.
   const sharePo = orders.find((p) => p.id === sharePoId) || null;
   const receipts = useMemo(
     () =>
-      goodsReceiptNotes.filter((g) =>
+      (goodsReceiptNotes || []).filter((g) =>
         orders.some((p) => p.id === g.poId || (g.poNumber && p.poNumber === g.poNumber))
       ),
     [goodsReceiptNotes, orders]
@@ -190,12 +191,13 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
   const bills = useMemo(
     () =>
-      purchaseBills.filter(
+      (purchaseBills || []).filter(
         (b) =>
-          b.requiresLedgerPosting ||
-          b.department?.toLowerCase().includes('pharmacy') ||
-          (b.poId && orders.some((p) => p.id === b.poId)) ||
-          (b.grnId && receipts.some((g) => g.id === b.grnId))
+          b &&
+          (b.requiresLedgerPosting ||
+            (b.department || '').toLowerCase().includes('pharmacy') ||
+            (b.poId && orders.some((p) => p.id === b.poId)) ||
+            (b.grnId && receipts.some((g) => g.id === b.grnId)))
       ),
     [purchaseBills, orders, receipts]
   );
@@ -265,7 +267,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     setDelivery(isoToday());
     setPaymentTerms(DEFAULT_PAYMENT_TERM);
     setPoNotes('');
-    setLines([blankLine()]);
+    setLines([]);
     setError('');
     setOrderOpen(true);
   };
@@ -491,8 +493,8 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     }
     if (!q) return true;
     return (
-      po.poNumber.toLowerCase().includes(q) ||
-      po.vendorName.toLowerCase().includes(q) ||
+      (po.poNumber || '').toLowerCase().includes(q) ||
+      (po.vendorName || '').toLowerCase().includes(q) ||
       (po.approvedBy || '').toLowerCase().includes(q)
     );
   });
@@ -500,10 +502,10 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const filteredReceipts = receipts.filter((g) => {
     if (!q) return true;
     return (
-      g.grnNumber.toLowerCase().includes(q) ||
+      (g.grnNumber || '').toLowerCase().includes(q) ||
       (g.poNumber || '').toLowerCase().includes(q) ||
-      g.vendorName.toLowerCase().includes(q) ||
-      g.invoiceOrChallanNo.toLowerCase().includes(q)
+      (g.vendorName || '').toLowerCase().includes(q) ||
+      (g.invoiceOrChallanNo || '').toLowerCase().includes(q)
     );
   });
 
@@ -511,9 +513,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     if (clearanceTab === 'ledger' && !b.supplierLedgerPostedAt) return false;
     if (!q) return true;
     return (
-      b.billNumber.toLowerCase().includes(q) ||
-      b.vendorName.toLowerCase().includes(q) ||
-      b.vendorInvoiceNo.toLowerCase().includes(q) ||
+      (b.billNumber || '').toLowerCase().includes(q) ||
+      (b.vendorName || '').toLowerCase().includes(q) ||
+      (b.vendorInvoiceNo || '').toLowerCase().includes(q) ||
       (b.grnNumber || '').toLowerCase().includes(q) ||
       (b.poNumber || '').toLowerCase().includes(q)
     );
@@ -552,6 +554,286 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   }[section];
 
   const HeaderIcon = sectionMeta.Icon;
+
+  // Dedicated full page: New Pharmacy Purchase Order (Add Patient UI style)
+  if (section === 'po' && orderOpen) {
+    return (
+      <div className="space-y-6 font-sans">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <button
+              type="button"
+              onClick={() => setOrderOpen(false)}
+              aria-label="Back to Purchase Orders"
+              className="mt-0.5 p-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white">
+                New Pharmacy Purchase Order
+              </h1>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Select supplier and medicines. Submitted PO requires admin approval before sharing.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOrderOpen(false)}
+            className="self-start sm:self-auto px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+          >
+            Back to Purchase Orders
+          </button>
+        </div>
+
+        <form className="space-y-6" onSubmit={saveOrder}>
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50">
+              <h2 className="text-sm font-medium text-zinc-900 dark:text-white">Supplier Details</h2>
+            </div>
+            <div className="p-5 sm:p-6 space-y-4">
+              {vendors.length > 0 && (
+                <div>
+                  <label className={labelCls}>Pick Existing Supplier (Optional)</label>
+                  <SearchableSelect
+                    value={selectedVendorId}
+                    onChange={handleVendorPick}
+                    placeholder="Select from registered vendors or type below..."
+                    searchPlaceholder="Search supplier name..."
+                    options={vendors.map((v) => ({
+                      value: v.id,
+                      label: v.name,
+                      sublabel: [v.gstin, v.phone || v.email].filter(Boolean).join(' · '),
+                    }))}
+                  />
+                </div>
+              )}
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className={labelCls}>
+                    Supplier Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    required
+                    className={inputCls}
+                    placeholder="e.g. Cipla Distributors India"
+                    value={vendor}
+                    onChange={(e) => setVendor(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Email or WhatsApp Phone</label>
+                  <input
+                    className={inputCls}
+                    placeholder="sales@supplier.com or +91 98450..."
+                    value={contact}
+                    onChange={(e) => setContact(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>GSTIN</label>
+                  <input
+                    className={`${inputCls} font-mono`}
+                    placeholder="29AABCC1234D1Z5"
+                    value={gstin}
+                    onChange={(e) => setGstin(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    Expected Delivery <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    className={inputCls}
+                    value={delivery}
+                    onChange={(e) => setDelivery(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pharmacy-po-page-payment-terms" className={labelCls}>
+                    Payment Terms <span className="text-rose-500">*</span>
+                  </label>
+                  <SearchableSelect
+                    id="pharmacy-po-page-payment-terms"
+                    value={paymentTerms}
+                    onChange={setPaymentTerms}
+                    placeholder="Select payment terms..."
+                    searchPlaceholder="Search payment terms..."
+                    options={PAYMENT_TERMS_OPTIONS.map((term) => ({ value: term, label: term }))}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Notes (Optional)</label>
+                  <input
+                    className={inputCls}
+                    placeholder="Urgent stock replenishment..."
+                    value={poNotes}
+                    onChange={(e) => setPoNotes(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50 flex items-center justify-between">
+              <h2 className="text-sm font-medium text-zinc-900 dark:text-white">
+                Medicine Order Lines ({lines.length})
+              </h2>
+              <button
+                type="button"
+                className={secondaryBtn}
+                onClick={() => setLines([...lines, blankLine()])}
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                Add Line
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-3">
+              {lines.length === 0 ? (
+                <div className="py-10 text-center rounded-md border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/30">
+                  <PackageCheck className="w-6 h-6 text-zinc-400 mx-auto mb-2" />
+                  <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Click <strong>Add Line</strong> to select medicines.
+                  </p>
+                </div>
+              ) : (
+                lines.map((l, i) => (
+                <div
+                  key={i}
+                  className="grid grid-cols-2 sm:grid-cols-12 gap-3 items-end p-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40"
+                >
+                  <div className="col-span-2 sm:col-span-5">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Medicine #{i + 1} <span className="text-rose-500">*</span>
+                    </label>
+                    <SearchableSelect
+                      value={l.medicineId}
+                      onChange={(id) => {
+                        const med = pharmacyItems.find((m) => m.id === id);
+                        updateLine(i, { medicineId: id, price: med?.unitPrice || 0 });
+                      }}
+                      placeholder="Select medicine..."
+                      searchPlaceholder="Search brand or generic..."
+                      buttonClassName="py-2 text-xs"
+                      options={pharmacyItems.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
+                      }))}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">Qty</label>
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      className={`${inputCls} tabular-nums`}
+                      value={l.quantity}
+                      onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Rate (₹)
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      className={`${inputCls} tabular-nums`}
+                      value={l.price}
+                      onChange={(e) => updateLine(i, { price: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      GST %
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={`${inputCls} tabular-nums`}
+                      value={l.tax}
+                      onChange={(e) => updateLine(i, { tax: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="sm:col-span-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setLines(lines.filter((_, n) => n !== i))}
+                      className="p-2 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                      title="Remove line"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md px-3 py-2">
+              {error}
+            </p>
+          )}
+
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="w-full sm:w-80 space-y-2 text-xs">
+              <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                <span>Subtotal (Taxable Value)</span>
+                <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
+                  {formatCurrency(subtotal)}
+                </span>
+              </div>
+              <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                <span>Total GST</span>
+                <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
+                  {formatCurrency(tax)}
+                </span>
+              </div>
+              <div className="p-3 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 flex items-center justify-between">
+                <span className="font-medium text-blue-900 dark:text-blue-200 uppercase tracking-wide">
+                  Total Net Amount
+                </span>
+                <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums text-base">
+                  {formatCurrency(netAmount)}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                className="px-4 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                onClick={() => setOrderOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={primaryBtn}
+                disabled={lines.length === 0 || lines.some((l) => !l.medicineId)}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Submit for Approval
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 font-sans">
@@ -1200,250 +1482,6 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
         </div>
       </div>
 
-      {/* Modal: New Purchase Order */}
-      <Modal
-        isOpen={orderOpen}
-        onClose={() => setOrderOpen(false)}
-        title="New Pharmacy Purchase Order"
-        subtitle="Select supplier and medicines. Submitted PO requires admin approval before sharing."
-        maxWidth="3xl"
-      >
-        <form className="space-y-4 font-sans" onSubmit={saveOrder}>
-          <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              Supplier Details
-            </h3>
-            {vendors.length > 0 && (
-              <div>
-                <label className={labelCls}>Pick Existing Supplier (Optional)</label>
-                <SearchableSelect
-                  value={selectedVendorId}
-                  onChange={handleVendorPick}
-                  placeholder="Select from registered vendors or type below..."
-                  searchPlaceholder="Search supplier name..."
-                  options={vendors.map((v) => ({
-                    value: v.id,
-                    label: v.name,
-                    sublabel: [v.gstin, v.phone || v.email].filter(Boolean).join(' · '),
-                  }))}
-                />
-              </div>
-            )}
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>
-                  Supplier Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  required
-                  className={inputCls}
-                  placeholder="e.g. Cipla Distributors India"
-                  value={vendor}
-                  onChange={(e) => setVendor(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Email or WhatsApp Phone</label>
-                <input
-                  className={inputCls}
-                  placeholder="sales@supplier.com or +91 98450..."
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>GSTIN</label>
-                <input
-                  className={`${inputCls} font-mono`}
-                  placeholder="29AABCC1234D1Z5"
-                  value={gstin}
-                  onChange={(e) => setGstin(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>
-                  Expected Delivery <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  required
-                  type="date"
-                  className={inputCls}
-                  value={delivery}
-                  onChange={(e) => setDelivery(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="pharmacy-po-payment-terms" className={labelCls}>
-                  Payment Terms <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  id="pharmacy-po-payment-terms"
-                  required
-                  className={`${inputCls} cursor-pointer`}
-                  value={paymentTerms}
-                  onChange={(e) => setPaymentTerms(e.target.value)}
-                >
-                  {PAYMENT_TERMS_OPTIONS.map((term) => (
-                    <option key={term} value={term}>
-                      {term}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Notes (Optional)</label>
-                <input
-                  className={inputCls}
-                  placeholder="Urgent stock replenishment..."
-                  value={poNotes}
-                  onChange={(e) => setPoNotes(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Medicine Order Lines ({lines.length})
-              </h3>
-              <button
-                type="button"
-                className={secondaryBtn}
-                onClick={() => setLines([...lines, blankLine()])}
-              >
-                <PlusCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                Add Line
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {lines.map((l, i) => (
-                <div
-                  key={i}
-                  className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end pb-3 border-b border-zinc-200 dark:border-zinc-800 last:border-b-0 last:pb-0"
-                >
-                  <div className="col-span-2 sm:col-span-5">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      Medicine #{i + 1} <span className="text-rose-500">*</span>
-                    </label>
-                    <SearchableSelect
-                      value={l.medicineId}
-                      onChange={(id) => {
-                        const med = pharmacyItems.find((m) => m.id === id);
-                        updateLine(i, { medicineId: id, price: med?.unitPrice || 0 });
-                      }}
-                      placeholder="Select medicine..."
-                      searchPlaceholder="Search brand or generic..."
-                      buttonClassName="py-2 text-xs"
-                      options={pharmacyItems.map((m) => ({
-                        value: m.id,
-                        label: m.name,
-                        sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
-                      }))}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">Qty</label>
-                    <input
-                      required
-                      type="number"
-                      min={1}
-                      className={`${inputCls} tabular-nums`}
-                      value={l.quantity}
-                      onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      Rate (₹)
-                    </label>
-                    <input
-                      required
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      className={`${inputCls} tabular-nums`}
-                      value={l.price}
-                      onChange={(e) => updateLine(i, { price: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      GST %
-                    </label>
-                    <input
-                      required
-                      type="number"
-                      min={0}
-                      max={100}
-                      className={`${inputCls} tabular-nums`}
-                      value={l.tax}
-                      onChange={(e) => updateLine(i, { tax: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-1 flex justify-end">
-                    {lines.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setLines(lines.filter((_, n) => n !== i))}
-                        className="p-2 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                        title="Remove line"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
-              <div className="w-full sm:w-80 space-y-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 p-3.5 text-xs">
-                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-                  <span>Subtotal (Taxable Value)</span>
-                  <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
-                    {formatCurrency(subtotal)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-                  <span>Total GST</span>
-                  <span className="font-medium text-zinc-900 dark:text-white tabular-nums">
-                    {formatCurrency(tax)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 flex items-center justify-between">
-                  <span className="font-medium text-blue-900 dark:text-blue-200 uppercase tracking-wide">
-                    Total Net Amount
-                  </span>
-                  <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums text-sm">
-                    {formatCurrency(netAmount)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {error && (
-            <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md px-3 py-2">
-              {error}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-            <button type="button" className={secondaryBtn} onClick={() => setOrderOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" className={primaryBtn}>
-              <CheckCircle2 className="w-4 h-4" />
-              Submit for Approval
-            </button>
-          </div>
-        </form>
-      </Modal>
-
       {/* Modal: Inward GRN */}
       <Modal
         isOpen={receiptOpen}
@@ -1891,13 +1929,23 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
       {/* Modal: Review Purchase Clearance */}
       {viewBill && (() => {
         const viewBillPhoto = getBillInvoicePhoto(viewBill);
+        const linkedGrn = goodsReceiptNotes.find(
+          (g) =>
+            (viewBill.grnId && g.id === viewBill.grnId) ||
+            (viewBill.grnNumber && g.grnNumber === viewBill.grnNumber)
+        );
+        const linkedPo = purchaseOrders.find(
+          (p) =>
+            (viewBill.poId && p.id === viewBill.poId) ||
+            (viewBill.poNumber && p.poNumber === viewBill.poNumber)
+        );
         return (
         <Modal
           isOpen
           onClose={() => setViewBillId(null)}
           title={`Purchase Clearance · ${viewBill.billNumber}`}
           subtitle={`${viewBill.vendorName} · Invoice ${viewBill.vendorInvoiceNo}`}
-          maxWidth="xl"
+          maxWidth="2xl"
         >
           <div className="space-y-4 text-xs font-sans">
             <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -1931,6 +1979,109 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   {viewBill.clearedBy || 'Awaiting Admin Approval'}
                 </p>
               </div>
+            </div>
+
+            {/* Product Description (from linked GRN or PO) */}
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+              <div className="px-4 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+                <span className="font-medium text-zinc-900 dark:text-white flex items-center gap-1.5">
+                  <PackageCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  Product Description ({linkedGrn?.items.length || linkedPo?.items.length || 0} item
+                  {(linkedGrn?.items.length || linkedPo?.items.length || 0) === 1 ? '' : 's'})
+                </span>
+                {linkedGrn?.grnNumber && (
+                  <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                    {linkedGrn.grnNumber}
+                  </span>
+                )}
+              </div>
+
+              {linkedGrn && linkedGrn.items.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs min-w-[580px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                      <tr>
+                        <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                        <th className="py-2.5 px-3">Product Description</th>
+                        <th className="py-2.5 px-3">Batch / Exp</th>
+                        <th className="py-2.5 px-3 text-center">Ordered</th>
+                        <th className="py-2.5 px-3 text-center">Received</th>
+                        <th className="py-2.5 px-3 text-right">Rate (₹)</th>
+                        <th className="py-2.5 px-3 text-right">Amount (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {linkedGrn.items.map((item, idx) => (
+                        <tr key={item.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                          <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-2.5 px-3">
+                            <p className="font-medium text-zinc-900 dark:text-white">{item.itemName}</p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{item.unit}</p>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <div>{item.batchNumber || '—'}</div>
+                            <div>Exp: {item.expiryDate || '—'}</div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {item.orderedQty}
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-blue-700 dark:text-blue-300">
+                            {item.receivedQty}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
+                            {formatCurrency(item.unitPrice)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-zinc-900 dark:text-white">
+                            {formatCurrency(item.acceptedAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : linkedPo && linkedPo.items.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs min-w-[520px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                      <tr>
+                        <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                        <th className="py-2.5 px-3">Product Description</th>
+                        <th className="py-2.5 px-3 text-center">Qty</th>
+                        <th className="py-2.5 px-3 text-right">Rate (₹)</th>
+                        <th className="py-2.5 px-3 text-right">GST %</th>
+                        <th className="py-2.5 px-3 text-right">Amount (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {linkedPo.items.map((item, idx) => (
+                        <tr key={item.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                          <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-2.5 px-3">
+                            <p className="font-medium text-zinc-900 dark:text-white">{item.itemName}</p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{item.unit}</p>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-blue-700 dark:text-blue-300">
+                            {item.quantity}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
+                            {formatCurrency(item.unitPrice)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
+                            {item.taxRatePercent}%
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-zinc-900 dark:text-white">
+                            {formatCurrency(item.totalPrice)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="p-4 text-center text-zinc-500 dark:text-zinc-400">
+                  No product line items linked to this bill.
+                </p>
+              )}
             </div>
 
             {viewBillPhoto && (

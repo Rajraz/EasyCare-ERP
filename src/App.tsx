@@ -77,7 +77,39 @@ const AppContent: React.FC = () => {
   };
 
   const procurementSection = activeModule === 'pharmacy_po' ? 'po' : activeModule === 'pharmacy_grn' ? 'grn' : activeModule === 'pharmacy_clearance' ? 'clearance' : null;
-  const isAllowed = hasAccess(procurementSection ? 'pharmacy' : activeModule);
+  const financeSection:
+    | 'process'
+    | 'po'
+    | 'grn'
+    | 'debit_notes'
+    | 'payables'
+    | 'ledger'
+    | 'brs'
+    | 'pnl'
+    | 'balance_sheet'
+    | null =
+    activeModule === 'finance'
+      ? 'process'
+      : activeModule === 'finance_po'
+      ? 'po'
+      : activeModule === 'finance_grn'
+      ? 'grn'
+      : activeModule === 'finance_debit_notes'
+      ? 'debit_notes'
+      : activeModule === 'finance_payables'
+      ? 'payables'
+      : activeModule === 'finance_ledger'
+      ? 'ledger'
+      : activeModule === 'finance_bank'
+      ? 'brs'
+      : activeModule === 'finance_pnl'
+      ? 'pnl'
+      : activeModule === 'finance_balance_sheet'
+      ? 'balance_sheet'
+      : null;
+  const isAllowed = hasAccess(
+    procurementSection ? 'pharmacy' : financeSection ? 'finance' : activeModule
+  );
 
   return (
     <div className="flex h-screen overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans">
@@ -131,7 +163,13 @@ const AppContent: React.FC = () => {
                 {procurementSection && <PharmacyProcurementView key={procurementSection} section={procurementSection} />}
                 {activeModule === 'laboratory' && <LaboratoryView />}
                 {activeModule === 'billing' && <BillingView />}
-                {activeModule === 'finance' && <FinanceView />}
+                {financeSection && (
+                  <FinanceView
+                    key={financeSection}
+                    initialTab={financeSection}
+                    standalone={financeSection !== 'process'}
+                  />
+                )}
                 {activeModule === 'operations' && <OperationsView />}
                 {activeModule === 'masters' && <MastersView />}
               </>

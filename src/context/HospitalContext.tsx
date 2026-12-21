@@ -148,7 +148,12 @@ interface HospitalContextType {
   // Appointments
   appointments: Appointment[];
   addAppointment: (appointment: Omit<Appointment, 'id' | 'tokenNumber'>) => void;
-  updateAppointmentStatus: (id: string, status: Appointment['status'], notes?: string) => void;
+  updateAppointmentStatus: (
+    id: string,
+    status: Appointment['status'],
+    notes?: string,
+    extra?: Partial<Appointment>
+  ) => void;
 
   // Daily OPD Patient Token System
   opdTokens: OpdToken[];
@@ -173,6 +178,7 @@ interface HospitalContextType {
   updatePharmacyStock: (itemId: string, changeQuantity: number) => void;
   prescriptions: Prescription[];
   addPrescription: (prescription: Omit<Prescription, 'id'>) => void;
+  updatePrescriptionItemQuantity: (prescriptionId: string, itemIndex: number, quantity: number) => void;
   dispensePrescription: (
     prescriptionId: string,
     paymentMode?: 'UPI / QR Code' | 'Cash' | 'Debit/Credit Card',
@@ -186,7 +192,7 @@ interface HospitalContextType {
   addLabTest: (test: Omit<LabTest, 'id'>) => void;
   updateLabTest: (id: string, updatedData: Partial<LabTest>) => void;
   labOrders: LabOrder[];
-  addLabOrder: (order: Omit<LabOrder, 'id' | 'orderNumber' | 'orderDate' | 'status'>) => void;
+  addLabOrder: (order: Omit<LabOrder, 'id' | 'orderNumber' | 'orderDate' | 'status'>) => LabOrder;
   updateLabOrderResult: (orderId: string, resultValue: string, resultNotes: string, isAbnormal: boolean) => void;
 
   // Billing
@@ -214,7 +220,10 @@ interface HospitalContextType {
     options?: { autoDebitNote?: boolean; autoInwardBill?: boolean; pharmacyWorkflow?: boolean }
   ) => { grn: GoodsReceiptNote; debitNote?: DebitNote; purchaseBill?: PurchaseBill };
   debitNotes: DebitNote[];
-  addDebitNote: (dn: Omit<DebitNote, 'id' | 'createdAt'>) => DebitNote;
+  addDebitNote: (
+    dn: Omit<DebitNote, 'id' | 'createdAt'>,
+    options?: { reverseInventory?: boolean; adjustBill?: boolean; billId?: string }
+  ) => DebitNote;
   updateDebitNoteStatus: (id: string, status: DebitNoteStatus) => void;
 
   // Inward Purchase Bills & Vendor Payables
@@ -807,12 +816,18 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Appointments: Update Status & Doctor Notes
-  const updateAppointmentStatus = (id: string, status: Appointment['status'], notes?: string) => {
+  const updateAppointmentStatus = (
+    id: string,
+    status: Appointment['status'],
+    notes?: string,
+    extra?: Partial<Appointment>
+  ) => {
     setAppointments((prev) =>
       prev.map((a) =>
         a.id === id
           ? {
               ...a,
+              ...extra,
               status,
               ...(notes ? { doctorNotes: notes } : {}),
             }
@@ -1021,6 +1036,40 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPrescriptions((prev) => [newRx, ...prev]);
   };
 
+  // Pharmacy: Edit Prescription Item Quantity (for pending prescriptions)
+  const updatePrescriptionItemQuantity = (
+    prescriptionId: string,
+    itemIndex: number,
+    quantity: number
+  ) => {
+    const safeQty = Math.max(1, Math.floor(Number(quantity) || 1));
+    setPrescriptions((prev) =>
+      prev.map((r) => {
+        if (r.id !== prescriptionId || r.isDispensed) return r;
+        const updatedItems = r.items.map((item, idx) =>
+          idx === itemIndex ? { ...item, quantity: safeQty } : item
+        );
+        const medsTotal = updatedItems.reduce((sum, item) => {
+          const med =
+            pharmacyItems.find((m) => m.id === item.pharmacyItemId) ||
+            pharmacyItems.find((m) =>
+              m.name.toLowerCase().includes(item.medicineName.toLowerCase())
+            );
+          return sum + (med ? med.unitPrice : 45) * item.quantity;
+        }, 0);
+        const feesTotal = Object.values(r.serviceFees || {}).reduce(
+          (sum, fee) => sum + (fee || 0),
+          0
+        );
+        return {
+          ...r,
+          items: updatedItems,
+          totalAmount: medsTotal + feesTotal,
+        };
+      })
+    );
+  };
+
   // Pharmacy: Dispense Prescription
   const dispensePrescription = (
     prescriptionId: string,
@@ -1104,17 +1153,18 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Lab: Add Order
-  const addLabOrder = (orderData: Omit<LabOrder, 'id' | 'orderNumber' | 'orderDate' | 'status'>) => {
+  const addLabOrder = (orderData: Omit<LabOrder, 'id' | 'orderNumber' | 'orderDate' | 'status'>): LabOrder => {
     const rand = Math.floor(10000 + Math.random() * 90000);
     const orderDate = `${getTodayDateStr()} ${getNowTimeStr()}`;
     const newOrd: LabOrder = {
       ...orderData,
-      id: `ord-${Date.now()}`,
+      id: `ord-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
       orderNumber: `LAB-${rand}`,
       orderDate,
       status: 'pending_sample',
     };
     setLabOrders((prev) => [newOrd, ...prev]);
+    return newOrd;
   };
 
   // Lab: Update Result
@@ -1426,12 +1476,132 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return { grn: newGrn, debitNote: createdDebitNote, purchaseBill: createdBill };
   };
 
-  const addDebitNote = (dnData: Omit<DebitNote, 'id' | 'createdAt'>): DebitNote => {
+  const addDebitNote = (
+    dnData: Omit<DebitNote, 'id' | 'createdAt'>,
+    options?: { reverseInventory?: boolean; adjustBill?: boolean; billId?: string }
+  ): DebitNote => {
+    const reverseInventory = options?.reverseInventory !== false;
+    const adjustBill = options?.adjustBill !== false;
+
     const newDN: DebitNote = {
       ...dnData,
-      id: `dn-${Date.now()}`,
+      id: `dn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       createdAt: formatDate(new Date().toISOString()),
     };
+
+    // 1. Reverse inventory stock for returned/rejected items (exact match preferred, fallback to includes)
+    if (reverseInventory && newDN.items.length > 0) {
+      setPharmacyItems((prevItems) => {
+        const deductById = new Map<string, number>();
+        newDN.items.forEach((item) => {
+          const qty = Number(item.rejectedQty) || 0;
+          const target = (item.itemName || '').toLowerCase().trim();
+          if (qty <= 0 || !target) return;
+          const exact = prevItems.find(
+            (p) => (p.name || '').toLowerCase().trim() === target
+          );
+          const match =
+            exact ||
+            prevItems.find((p) => {
+              const lowerName = (p.name || '').toLowerCase().trim();
+              return lowerName.includes(target) || target.includes(lowerName);
+            });
+          if (match) {
+            deductById.set(match.id, (deductById.get(match.id) || 0) + qty);
+          }
+        });
+        if (deductById.size === 0) return prevItems;
+        return prevItems.map((p) => {
+          const deduct = deductById.get(p.id);
+          if (!deduct) return p;
+          return {
+            ...p,
+            stockQuantity: Math.max(0, p.stockQuantity - deduct),
+          };
+        });
+      });
+    }
+
+    // 2. Adjust linked Purchase Bill (deduct debit note from netPayable & balanceDue)
+    let matchedBill: PurchaseBill | undefined;
+    if (adjustBill) {
+      const targetGrn = (newDN.grnNumber || '').toLowerCase().trim();
+      const targetInv = (newDN.vendorInvoiceRef || '').toLowerCase().trim();
+      const targetVendor = (newDN.vendorName || '').toLowerCase().trim();
+      const targetBillNo = (newDN.adjustedAgainstBill || '').toLowerCase().trim();
+
+      if (options?.billId) {
+        matchedBill = purchaseBills.find((b) => b.id === options.billId);
+      }
+      if (!matchedBill && newDN.grnId) {
+        matchedBill = purchaseBills.find((b) => b.grnId === newDN.grnId);
+      }
+      if (!matchedBill && targetGrn) {
+        matchedBill = purchaseBills.find(
+          (b) => (b.grnNumber || '').toLowerCase().trim() === targetGrn
+        );
+      }
+      if (!matchedBill && targetBillNo) {
+        matchedBill = purchaseBills.find(
+          (b) => (b.billNumber || '').toLowerCase().trim() === targetBillNo
+        );
+      }
+      if (!matchedBill && targetInv) {
+        matchedBill = purchaseBills.find(
+          (b) =>
+            (b.vendorInvoiceNo || '').toLowerCase().trim() === targetInv &&
+            (!targetVendor || (b.vendorName || '').toLowerCase().trim() === targetVendor)
+        );
+      }
+      if (!matchedBill && targetVendor) {
+        matchedBill = purchaseBills.find(
+          (b) =>
+            (b.vendorName || '').toLowerCase().trim() === targetVendor &&
+            (b.balanceDue || 0) > 0
+        );
+      }
+
+      if (matchedBill) {
+        const billIdToUpdate = matchedBill.id;
+        setPurchaseBills((prev) =>
+          prev.map((bill) => {
+            if (bill.id !== billIdToUpdate) return bill;
+            const newDeduction = (bill.debitNoteDeduction || 0) + newDN.totalAmount;
+            const freightOrAdj = bill.freightOrAdjustments || 0;
+            const netPayable = Math.max(0, bill.grossAmount + freightOrAdj - newDeduction);
+            const balanceDue = Math.max(0, netPayable - (bill.paidAmount || 0));
+            const newStatus: PurchaseBillStatus =
+              balanceDue <= 0 ? 'paid' : (bill.paidAmount || 0) > 0 ? 'partially_paid' : 'unpaid';
+            const linkedDnNo = bill.linkedDebitNoteNo
+              ? bill.linkedDebitNoteNo.includes(newDN.debitNoteNumber)
+                ? bill.linkedDebitNoteNo
+                : `${bill.linkedDebitNoteNo}, ${newDN.debitNoteNumber}`
+              : newDN.debitNoteNumber;
+            const adjustmentNote = `Debit Note ${newDN.debitNoteNumber} (-₹${newDN.totalAmount.toLocaleString()}) adjusted against bill.`;
+            return {
+              ...bill,
+              debitNoteDeduction: newDeduction,
+              linkedDebitNoteNo: linkedDnNo,
+              netPayable,
+              balanceDue,
+              status: newStatus,
+              notes: bill.notes ? `${bill.notes} ${adjustmentNote}` : adjustmentNote,
+            };
+          })
+        );
+        newDN.status = 'adjusted';
+        newDN.adjustedAgainstBill = matchedBill.billNumber;
+        if (!newDN.grnId && matchedBill.grnId) newDN.grnId = matchedBill.grnId;
+        if (!newDN.grnNumber && matchedBill.grnNumber) newDN.grnNumber = matchedBill.grnNumber;
+        if (!newDN.vendorInvoiceRef && matchedBill.vendorInvoiceNo) {
+          newDN.vendorInvoiceRef = matchedBill.vendorInvoiceNo;
+        }
+      } else {
+        newDN.status = dnData.status === 'adjusted' ? 'issued' : dnData.status;
+        newDN.adjustedAgainstBill = 'No matching open bill — vendor ledger credited';
+      }
+    }
+
     setDebitNotes((prev) => [newDN, ...prev]);
 
     // Record credit adjustment in transactions
@@ -1441,7 +1611,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       type: 'income',
       category: 'Purchase Returns / Debit Note',
       amount: newDN.totalAmount,
-      description: `Debit Note ${newDN.debitNoteNumber} issued to ${newDN.vendorName} (${newDN.reason})`,
+      description: `Debit Note ${newDN.debitNoteNumber} issued to ${newDN.vendorName}${
+        matchedBill ? ` (adjusted against ${matchedBill.billNumber})` : ''
+      } (${newDN.reason})`,
       paymentChannel: 'Vendor Ledger Credit',
     });
 
@@ -1494,7 +1666,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     )}`;
 
     const newBill: PurchaseBill = {
-      id: `bill-${Date.now()}`,
+      id: `bill-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
       billNumber: generatedBillNumber,
       vendorInvoiceNo:
         grn.invoiceOrChallanNo ||
@@ -2062,6 +2234,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatePharmacyStock,
         prescriptions,
         addPrescription,
+        updatePrescriptionItemQuantity,
         dispensePrescription,
         pharmacyBills,
         createPharmacyBill,

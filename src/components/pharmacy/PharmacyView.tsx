@@ -61,6 +61,7 @@ export const PharmacyView: React.FC = () => {
     addPharmacyItem,
     updatePharmacyStock,
     prescriptions,
+    updatePrescriptionItemQuantity,
     dispensePrescription,
     pharmacyBills,
     createPharmacyBill,
@@ -307,7 +308,8 @@ export const PharmacyView: React.FC = () => {
 
   const handleConfirmRxPaymentAndDispense = () => {
     if (!selectedRxForDelivery) return;
-    const calc = getRxBillDetails(selectedRxForDelivery);
+    const liveRx = prescriptions.find((p) => p.id === selectedRxForDelivery.id) || selectedRxForDelivery;
+    const calc = getRxBillDetails(liveRx);
 
     const billItems: PharmacyBillItem[] = calc.itemsWithPricing.map((item) => {
       const lineTaxable = item.lineSubtotal * (1 - rxDiscountPercent / 100);
@@ -328,18 +330,18 @@ export const PharmacyView: React.FC = () => {
       };
     });
 
-    const patientRecord = patients.find((p) => p.id === selectedRxForDelivery.patientId || p.mrn === selectedRxForDelivery.patientMrn);
+    const patientRecord = patients.find((p) => p.id === liveRx.patientId || p.mrn === liveRx.patientMrn);
 
     // Create Pharmacy Bill
     const newBill = createPharmacyBill({
       billType: 'GST Tax Invoice',
       patientType: 'OPD',
-      patientName: selectedRxForDelivery.patientName,
+      patientName: liveRx.patientName,
       patientPhone: patientRecord?.phone || '+91 98450 12345',
-      patientMrn: selectedRxForDelivery.patientMrn,
-      doctorName: selectedRxForDelivery.doctorName,
+      patientMrn: liveRx.patientMrn,
+      doctorName: liveRx.doctorName,
       items: billItems,
-      serviceFees: selectedRxForDelivery.serviceFees,
+      serviceFees: liveRx.serviceFees,
       subtotal: calc.subtotal,
       discountAmount: calc.discountAmount,
       cgstAmount: calc.cgstAmount,
@@ -351,7 +353,7 @@ export const PharmacyView: React.FC = () => {
     });
 
     // Mark prescription as dispensed with bill link
-    dispensePrescription(selectedRxForDelivery.id, rxPaymentMode, newBill.id);
+    dispensePrescription(liveRx.id, rxPaymentMode, newBill.id);
 
     // Close fulfillment modal and display printable invoice
     setSelectedRxForDelivery(null);
@@ -1411,10 +1413,11 @@ export const PharmacyView: React.FC = () => {
 
       {/* Modal: Prescription Details */}
       {selectedRxDetails && (() => {
-        const detailCalc = getRxBillDetails(selectedRxDetails);
-        const detailFees = getServiceFeeEntries(selectedRxDetails.serviceFees);
-        const linkedBill = selectedRxDetails.billId
-          ? pharmacyBills.find((b) => b.id === selectedRxDetails.billId)
+        const liveRxDetails = prescriptions.find((p) => p.id === selectedRxDetails.id) || selectedRxDetails;
+        const detailCalc = getRxBillDetails(liveRxDetails);
+        const detailFees = getServiceFeeEntries(liveRxDetails.serviceFees);
+        const linkedBill = liveRxDetails.billId
+          ? pharmacyBills.find((b) => b.id === liveRxDetails.billId)
           : undefined;
 
         return (
@@ -1422,7 +1425,7 @@ export const PharmacyView: React.FC = () => {
             isOpen
             onClose={() => setSelectedRxDetails(null)}
             title="Prescription Details"
-            subtitle={`${selectedRxDetails.patientName} · ${selectedRxDetails.patientMrn}`}
+            subtitle={`${liveRxDetails.patientName} · ${liveRxDetails.patientMrn}`}
             maxWidth="2xl"
           >
             <div className="space-y-4 text-xs font-sans">
@@ -1430,21 +1433,21 @@ export const PharmacyView: React.FC = () => {
               <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Doctor</span>
-                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxDetails.doctorName}</p>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{liveRxDetails.doctorName}</p>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Date</span>
-                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">{formatDate(selectedRxDetails.date)}</p>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">{formatDate(liveRxDetails.date)}</p>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Diagnosis</span>
-                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedRxDetails.diagnosis}</p>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{liveRxDetails.diagnosis}</p>
                 </div>
                 <div>
                   <span className="text-[10px] uppercase tracking-wider font-medium text-zinc-500 dark:text-zinc-400">Status</span>
                   <div className="mt-0.5">
-                    <Badge variant={selectedRxDetails.isDispensed ? 'success' : 'warning'} size="sm">
-                      {selectedRxDetails.isDispensed ? 'Completed' : 'Pending'}
+                    <Badge variant={liveRxDetails.isDispensed ? 'success' : 'warning'} size="sm">
+                      {liveRxDetails.isDispensed ? 'Completed' : 'Pending'}
                     </Badge>
                   </div>
                 </div>
@@ -1455,9 +1458,11 @@ export const PharmacyView: React.FC = () => {
                 <div className="px-4 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
                   <h3 className="font-medium text-zinc-900 dark:text-white text-xs flex items-center gap-1.5">
                     <Pill className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    Prescribed Medicines ({selectedRxDetails.items.length})
+                    Prescribed Medicines ({liveRxDetails.items.length})
                   </h3>
-                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">HSN 3004</span>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {!liveRxDetails.isDispensed ? 'Qty editable · HSN 3004' : 'HSN 3004'}
+                  </span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs min-w-[540px]">
@@ -1467,18 +1472,18 @@ export const PharmacyView: React.FC = () => {
                         <th className="px-3 py-2.5">Medicine</th>
                         <th className="px-3 py-2.5">SOS / Frequency</th>
                         <th className="px-3 py-2.5">Food Timing</th>
-                        <th className="px-3 py-2.5 text-center">Qty</th>
+                        <th className="px-3 py-2.5 text-center w-32">Qty</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                      {selectedRxDetails.items.length === 0 ? (
+                      {liveRxDetails.items.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="px-3 py-6 text-center text-zinc-500 dark:text-zinc-400">
                             No medicines prescribed — doctor consultation / service fees only.
                           </td>
                         </tr>
                       ) : (
-                        selectedRxDetails.items.map((item, index) => (
+                        liveRxDetails.items.map((item, index) => (
                           <tr key={index} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
                             <td className="px-3 py-2.5 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">{index + 1}</td>
                             <td className="px-3 py-2.5">
@@ -1502,8 +1507,57 @@ export const PharmacyView: React.FC = () => {
                             <td className="px-3 py-2.5 whitespace-nowrap text-zinc-700 dark:text-zinc-300">
                               {item.mealTiming || 'Not specified'}
                             </td>
-                            <td className="px-3 py-2.5 text-center font-semibold text-zinc-900 dark:text-white tabular-nums">
-                              {item.quantity}
+                            <td className="px-3 py-2.5 text-center">
+                              {!liveRxDetails.isDispensed ? (
+                                <div className="inline-flex items-center rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900">
+                                  <button
+                                    type="button"
+                                    aria-label={`Decrease quantity for ${item.medicineName}`}
+                                    onClick={() =>
+                                      updatePrescriptionItemQuantity(
+                                        liveRxDetails.id,
+                                        index,
+                                        Math.max(1, item.quantity - 1)
+                                      )
+                                    }
+                                    className="px-2 py-1 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold"
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    aria-label={`Quantity for ${item.medicineName}`}
+                                    value={item.quantity}
+                                    onChange={(e) =>
+                                      updatePrescriptionItemQuantity(
+                                        liveRxDetails.id,
+                                        index,
+                                        Math.max(1, Number(e.target.value) || 1)
+                                      )
+                                    }
+                                    className="w-12 py-1 text-center text-xs font-semibold text-zinc-900 dark:text-white bg-transparent border-x border-zinc-200 dark:border-zinc-700 focus:outline-none tabular-nums"
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label={`Increase quantity for ${item.medicineName}`}
+                                    onClick={() =>
+                                      updatePrescriptionItemQuantity(
+                                        liveRxDetails.id,
+                                        index,
+                                        item.quantity + 1
+                                      )
+                                    }
+                                    className="px-2 py-1 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="font-semibold text-zinc-900 dark:text-white tabular-nums">
+                                  {item.quantity}
+                                </span>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -1538,7 +1592,7 @@ export const PharmacyView: React.FC = () => {
                 ))}
                 <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-sm">
                   <span className="font-semibold text-zinc-900 dark:text-white">
-                    {selectedRxDetails.isDispensed ? 'Total Net Amount (Paid)' : 'Estimated Total Net Amount'}
+                    {liveRxDetails.isDispensed ? 'Total Net Amount (Paid)' : 'Estimated Total Net Amount'}
                   </span>
                   <span className="font-bold text-blue-700 dark:text-blue-300 tabular-nums">
                     {formatCurrency(linkedBill ? linkedBill.netTotal : detailCalc.netTotal)}
@@ -1554,11 +1608,11 @@ export const PharmacyView: React.FC = () => {
                 >
                   Close
                 </button>
-                {!selectedRxDetails.isDispensed ? (
+                {!liveRxDetails.isDispensed ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedRxForDelivery(selectedRxDetails);
+                      setSelectedRxForDelivery(liveRxDetails);
                       setSelectedRxDetails(null);
                       setRxCashTendered('');
                       setRxDiscountPercent(0);
@@ -1642,8 +1696,9 @@ export const PharmacyView: React.FC = () => {
           maxWidth="2xl"
         >
           {(() => {
-            const rxCalc = getRxBillDetails(selectedRxForDelivery);
-            const feeEntries = getServiceFeeEntries(selectedRxForDelivery.serviceFees);
+            const liveDeliveryRx = prescriptions.find((p) => p.id === selectedRxForDelivery.id) || selectedRxForDelivery;
+            const rxCalc = getRxBillDetails(liveDeliveryRx);
+            const feeEntries = getServiceFeeEntries(liveDeliveryRx.serviceFees);
 
             return (
               <div className="space-y-4 text-xs font-sans">
@@ -1751,8 +1806,51 @@ export const PharmacyView: React.FC = () => {
                                   {item.mealTiming || 'After Food'}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3 font-semibold text-center text-blue-700 dark:text-blue-300 tabular-nums">
-                                {item.quantity}
+                              <td className="py-2.5 px-3 text-center">
+                                <div className="inline-flex items-center rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900">
+                                  <button
+                                    type="button"
+                                    aria-label={`Decrease quantity for ${item.medicineName}`}
+                                    onClick={() =>
+                                      updatePrescriptionItemQuantity(
+                                        selectedRxForDelivery.id,
+                                        idx,
+                                        Math.max(1, item.quantity - 1)
+                                      )
+                                    }
+                                    className="px-2 py-1 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold"
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    aria-label={`Quantity for ${item.medicineName}`}
+                                    value={item.quantity}
+                                    onChange={(e) =>
+                                      updatePrescriptionItemQuantity(
+                                        selectedRxForDelivery.id,
+                                        idx,
+                                        Math.max(1, Number(e.target.value) || 1)
+                                      )
+                                    }
+                                    className="w-12 py-1 text-center text-xs font-semibold text-blue-700 dark:text-blue-300 bg-transparent border-x border-zinc-200 dark:border-zinc-700 focus:outline-none tabular-nums"
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label={`Increase quantity for ${item.medicineName}`}
+                                    onClick={() =>
+                                      updatePrescriptionItemQuantity(
+                                        selectedRxForDelivery.id,
+                                        idx,
+                                        item.quantity + 1
+                                      )
+                                    }
+                                    className="px-2 py-1 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold"
+                                  >
+                                    +
+                                  </button>
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 text-right text-zinc-600 dark:text-zinc-400 tabular-nums">
                                 {formatCurrency(item.unitPrice)}

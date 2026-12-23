@@ -130,6 +130,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
   // New PO form state
   const [selectedVendorId, setSelectedVendorId] = useState('');
+  const [customSupplierMode, setCustomSupplierMode] = useState(false);
   const [vendor, setVendor] = useState('');
   const [contact, setContact] = useState('');
   const [gstin, setGstin] = useState('');
@@ -137,6 +138,11 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
   const [paymentTerms, setPaymentTerms] = useState(DEFAULT_PAYMENT_TERM);
   const [poNotes, setPoNotes] = useState('');
   const [lines, setLines] = useState<OrderLine[]>([]);
+
+  // Add Medicine Modal state (for New Pharmacy PO page)
+  const [addMedModalOpen, setAddMedModalOpen] = useState(false);
+  const [medDraft, setMedDraft] = useState<OrderLine>(blankLine());
+  const [medError, setMedError] = useState('');
 
   // New GRN form state
   const [poId, setPoId] = useState('');
@@ -261,6 +267,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
 
   const openOrder = () => {
     setSelectedVendorId('');
+    setCustomSupplierMode(false);
     setVendor('');
     setContact('');
     setGstin('');
@@ -268,12 +275,73 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     setPaymentTerms(DEFAULT_PAYMENT_TERM);
     setPoNotes('');
     setLines([]);
+    setAddMedModalOpen(false);
+    setMedDraft(blankLine());
+    setMedError('');
     setError('');
     setOrderOpen(true);
   };
 
+  const supplierOptions = useMemo(() => {
+    const opts = vendors.map((v) => ({
+      value: v.id,
+      label: v.name,
+      sublabel: [v.gstin, v.phone || v.email].filter(Boolean).join(' · '),
+    }));
+    const seenNames = new Set(vendors.map((v) => v.name.toLowerCase()));
+    purchaseOrders.forEach((po) => {
+      const name = (po.vendorName || '').trim();
+      if (name && !seenNames.has(name.toLowerCase())) {
+        seenNames.add(name.toLowerCase());
+        opts.push({
+          value: `custom:${name}`,
+          label: name,
+          sublabel: [po.vendorGstin, po.vendorContact].filter(Boolean).join(' · ') || 'Previous PO supplier',
+        });
+      }
+    });
+    return opts;
+  }, [vendors, purchaseOrders]);
+
+  const openAddMedicineModal = () => {
+    setMedDraft(blankLine());
+    setMedError('');
+    setAddMedModalOpen(true);
+  };
+
+  const handleAppendMedicine = (keepOpen: boolean) => {
+    if (!medDraft.medicineId) {
+      setMedError('Please select a medicine from the list.');
+      return;
+    }
+    if (medDraft.quantity < 1) {
+      setMedError('Quantity must be at least 1.');
+      return;
+    }
+    if (medDraft.price < 0 || medDraft.tax < 0 || medDraft.tax > 100) {
+      setMedError('Enter a valid rate and GST percentage (0–100).');
+      return;
+    }
+    setLines((prev) => [...prev, { ...medDraft }]);
+    setError('');
+    if (keepOpen) {
+      setMedDraft(blankLine());
+      setMedError('');
+    } else {
+      setAddMedModalOpen(false);
+    }
+  };
+
   const handleVendorPick = (vendorId: string) => {
     setSelectedVendorId(vendorId);
+    if (vendorId.startsWith('custom:')) {
+      const name = vendorId.slice('custom:'.length);
+      const po = purchaseOrders.find((p) => (p.vendorName || '').trim() === name);
+      setVendor(name);
+      setContact(po?.vendorContact || '');
+      setGstin(po?.vendorGstin || '');
+      return;
+    }
     const v = vendors.find((item) => item.id === vendorId);
     if (v) {
       setVendor(v.name);
@@ -588,41 +656,49 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
         </div>
 
         <form className="space-y-6" onSubmit={saveOrder}>
-          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50">
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg relative z-20">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50 rounded-t-lg">
               <h2 className="text-sm font-medium text-zinc-900 dark:text-white">Supplier Details</h2>
             </div>
-            <div className="p-5 sm:p-6 space-y-4">
-              {vendors.length > 0 && (
-                <div>
-                  <label className={labelCls}>Pick Existing Supplier (Optional)</label>
-                  <SearchableSelect
-                    value={selectedVendorId}
-                    onChange={handleVendorPick}
-                    placeholder="Select from registered vendors or type below..."
-                    searchPlaceholder="Search supplier name..."
-                    options={vendors.map((v) => ({
-                      value: v.id,
-                      label: v.name,
-                      sublabel: [v.gstin, v.phone || v.email].filter(Boolean).join(' · '),
-                    }))}
-                  />
+            <div className="p-5 sm:p-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="pharmacy-po-supplier-select" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      Supplier Name <span className="text-rose-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomSupplierMode((prev) => !prev);
+                        setSelectedVendorId('');
+                      }}
+                      className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                    >
+                      {customSupplierMode ? 'Select from list' : '+ Custom'}
+                    </button>
+                  </div>
+                  {customSupplierMode ? (
+                    <input
+                      id="pharmacy-po-supplier-select"
+                      required
+                      className={inputCls}
+                      placeholder="Type supplier name..."
+                      value={vendor}
+                      onChange={(e) => setVendor(e.target.value)}
+                    />
+                  ) : (
+                    <SearchableSelect
+                      id="pharmacy-po-supplier-select"
+                      value={selectedVendorId}
+                      onChange={handleVendorPick}
+                      placeholder="Search & select supplier..."
+                      searchPlaceholder="Search supplier name or GSTIN..."
+                      options={supplierOptions}
+                    />
+                  )}
                 </div>
-              )}
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className={labelCls}>
-                    Supplier Name <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    required
-                    className={inputCls}
-                    placeholder="e.g. Cipla Distributors India"
-                    value={vendor}
-                    onChange={(e) => setVendor(e.target.value)}
-                  />
-                </div>
-                <div>
+                <div className="min-w-0">
                   <label className={labelCls}>Email or WhatsApp Phone</label>
                   <input
                     className={inputCls}
@@ -631,7 +707,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     onChange={(e) => setContact(e.target.value)}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={labelCls}>GSTIN</label>
                   <input
                     className={`${inputCls} font-mono`}
@@ -640,7 +716,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     onChange={(e) => setGstin(e.target.value)}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={labelCls}>
                     Expected Delivery <span className="text-rose-500">*</span>
                   </label>
@@ -652,7 +728,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     onChange={(e) => setDelivery(e.target.value)}
                   />
                 </div>
-                <div>
+                <div className="min-w-0 relative z-30">
                   <label htmlFor="pharmacy-po-page-payment-terms" className={labelCls}>
                     Payment Terms <span className="text-rose-500">*</span>
                   </label>
@@ -665,7 +741,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                     options={PAYMENT_TERMS_OPTIONS.map((term) => ({ value: term, label: term }))}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={labelCls}>Notes (Optional)</label>
                   <input
                     className={inputCls}
@@ -678,107 +754,109 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
             </div>
           </div>
 
-          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50 flex items-center justify-between">
+          <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg relative z-10">
+            <div className="border-b border-zinc-200 dark:border-zinc-800 px-5 sm:px-6 py-4 bg-zinc-50/70 dark:bg-zinc-900/50 rounded-t-lg flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-medium text-zinc-900 dark:text-white">
                 Medicine Order Lines ({lines.length})
               </h2>
               <button
                 type="button"
-                className={secondaryBtn}
-                onClick={() => setLines([...lines, blankLine()])}
+                className={primaryBtn}
+                onClick={openAddMedicineModal}
               >
-                <PlusCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                Add Line
+                <PlusCircle className="w-4 h-4" />
+                Add Medicine
               </button>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-3">
+            <div className="p-5 sm:p-6">
               {lines.length === 0 ? (
                 <div className="py-10 text-center rounded-md border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/30">
                   <PackageCheck className="w-6 h-6 text-zinc-400 mx-auto mb-2" />
                   <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Click <strong>Add Line</strong> to select medicines.
+                    Click <strong>Add Medicine</strong> to open the selector modal and append items.
                   </p>
                 </div>
               ) : (
-                lines.map((l, i) => (
-                <div
-                  key={i}
-                  className="grid grid-cols-2 sm:grid-cols-12 gap-3 items-end p-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40"
-                >
-                  <div className="col-span-2 sm:col-span-5">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      Medicine #{i + 1} <span className="text-rose-500">*</span>
-                    </label>
-                    <SearchableSelect
-                      value={l.medicineId}
-                      onChange={(id) => {
-                        const med = pharmacyItems.find((m) => m.id === id);
-                        updateLine(i, { medicineId: id, price: med?.unitPrice || 0 });
-                      }}
-                      placeholder="Select medicine..."
-                      searchPlaceholder="Search brand or generic..."
-                      buttonClassName="py-2 text-xs"
-                      options={pharmacyItems.map((m) => ({
-                        value: m.id,
-                        label: m.name,
-                        sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
-                      }))}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">Qty</label>
-                    <input
-                      required
-                      type="number"
-                      min={1}
-                      className={`${inputCls} tabular-nums`}
-                      value={l.quantity}
-                      onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      Rate (₹)
-                    </label>
-                    <input
-                      required
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      className={`${inputCls} tabular-nums`}
-                      value={l.price}
-                      onChange={(e) => updateLine(i, { price: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                      GST %
-                    </label>
-                    <input
-                      required
-                      type="number"
-                      min={0}
-                      max={100}
-                      className={`${inputCls} tabular-nums`}
-                      value={l.tax}
-                      onChange={(e) => updateLine(i, { tax: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="sm:col-span-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setLines(lines.filter((_, n) => n !== i))}
-                      className="p-2 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                      title="Remove line"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                <div className="overflow-x-auto border border-zinc-200 dark:border-zinc-800 rounded-lg">
+                  <table className="w-full text-left text-xs min-w-[760px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                      <tr>
+                        <th className="py-3 px-3 w-12 text-center">S.No</th>
+                        <th className="py-3 px-4">Medicine</th>
+                        <th className="py-3 px-3 w-28">Qty</th>
+                        <th className="py-3 px-3 w-32">Rate (₹)</th>
+                        <th className="py-3 px-3 w-24">GST %</th>
+                        <th className="py-3 px-4 text-right">Line Total</th>
+                        <th className="py-3 px-3 w-16 text-center">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {lines.map((l, i) => {
+                        const med = pharmacyItems.find((m) => m.id === l.medicineId);
+                        const rowSub = l.quantity * l.price;
+                        const rowTotal = rowSub + (rowSub * l.tax) / 100;
+                        return (
+                          <tr key={`${l.medicineId}-${i}`} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                            <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{i + 1}</td>
+                            <td className="py-3 px-4">
+                              <p className="font-medium text-zinc-900 dark:text-white">{med?.name || 'Unknown Medicine'}</p>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                                {med?.genericName} {med ? `· Stock: ${med.stockQuantity}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
+                                required
+                                type="number"
+                                min={1}
+                                className={`${inputCls} py-1.5 px-2.5 text-xs tabular-nums`}
+                                value={l.quantity}
+                                onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
+                              />
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
+                                required
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                className={`${inputCls} py-1.5 px-2.5 text-xs tabular-nums`}
+                                value={l.price}
+                                onChange={(e) => updateLine(i, { price: Number(e.target.value) })}
+                              />
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
+                                required
+                                type="number"
+                                min={0}
+                                max={100}
+                                className={`${inputCls} py-1.5 px-2.5 text-xs tabular-nums`}
+                                value={l.tax}
+                                onChange={(e) => updateLine(i, { tax: Number(e.target.value) })}
+                              />
+                            </td>
+                            <td className="py-3 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                              {formatCurrency(rowTotal)}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() => setLines(lines.filter((_, n) => n !== i))}
+                                className="p-1.5 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                                title="Remove medicine"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
-                ))
               )}
             </div>
           </div>
@@ -831,6 +909,146 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
             </div>
           </div>
         </form>
+
+        {/* Add Medicine Modal -> appends selected item to main PO page */}
+        <Modal
+          isOpen={addMedModalOpen}
+          onClose={() => setAddMedModalOpen(false)}
+          title="Add Medicine to Purchase Order"
+          subtitle="Click the medicine field to search and pick, enter qty & rate, then append to the order list."
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            {/* Medicine searchable dropdown field */}
+            <div>
+              <label htmlFor="po-modal-medicine-select" className={labelCls}>
+                Medicine <span className="text-rose-500">*</span>
+              </label>
+              <SearchableSelect
+                id="po-modal-medicine-select"
+                value={medDraft.medicineId}
+                onChange={(id) => {
+                  const med = pharmacyItems.find((m) => m.id === id);
+                  setMedDraft((prev) => ({
+                    ...prev,
+                    medicineId: id,
+                    price: med?.unitPrice || 0,
+                  }));
+                  setMedError('');
+                }}
+                placeholder="Click to select medicine..."
+                searchPlaceholder="Search brand, generic, category or supplier..."
+                options={pharmacyItems.map((m) => {
+                  const alreadyInOrder = lines.some((l) => l.medicineId === m.id);
+                  return {
+                    value: m.id,
+                    label: m.name,
+                    sublabel: [
+                      m.genericName,
+                      `Stock: ${m.stockQuantity}`,
+                      formatCurrency(m.unitPrice),
+                      alreadyInOrder ? 'Already in order' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  };
+                })}
+              />
+              {medDraft.medicineId && (() => {
+                const picked = pharmacyItems.find((m) => m.id === medDraft.medicineId);
+                if (!picked) return null;
+                return (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1.5">
+                    {picked.genericName} · {picked.category} · Current Stock:{' '}
+                    <span className="font-medium text-zinc-700 dark:text-zinc-200">
+                      {picked.stockQuantity}
+                    </span>
+                  </p>
+                );
+              })()}
+            </div>
+
+            {/* Qty, Rate, GST inputs */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div>
+                <label className={labelCls}>Order Qty *</label>
+                <input
+                  type="number"
+                  min={1}
+                  className={`${inputCls} tabular-nums`}
+                  value={medDraft.quantity}
+                  onChange={(e) => setMedDraft((prev) => ({ ...prev, quantity: Number(e.target.value) }))}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Unit Rate (₹) *</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className={`${inputCls} tabular-nums`}
+                  value={medDraft.price}
+                  onChange={(e) => setMedDraft((prev) => ({ ...prev, price: Number(e.target.value) }))}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>GST % *</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className={`${inputCls} tabular-nums`}
+                  value={medDraft.tax}
+                  onChange={(e) => setMedDraft((prev) => ({ ...prev, tax: Number(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            {/* Live line total preview */}
+            <div className="p-3 rounded-md bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center justify-between text-xs">
+              <span className="font-medium text-blue-900 dark:text-blue-200">
+                Line Total (incl. {medDraft.tax || 0}% GST)
+              </span>
+              <span className="text-sm font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                {formatCurrency(
+                  medDraft.quantity * medDraft.price * (1 + (medDraft.tax || 0) / 100)
+                )}
+              </span>
+            </div>
+
+            {medError && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-md px-3 py-2">
+                {medError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                className="px-3.5 py-2 text-xs rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                onClick={() => setAddMedModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={secondaryBtn}
+                onClick={() => handleAppendMedicine(true)}
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-blue-600" />
+                Add &amp; Keep Open
+              </button>
+              <button
+                type="button"
+                className={primaryBtn}
+                onClick={() => handleAppendMedicine(false)}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Add Medicine
+              </button>
+            </div>
+          </div>
+        </Modal>
       </div>
     );
   }

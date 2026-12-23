@@ -15,6 +15,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useHospital } from '../../context/HospitalContext';
 import { useNotification } from '../../context/NotificationContext';
 import { Interactive3DBackground } from './Interactive3DBackground';
+import defaultLoginBanner from '../../assets/login-banner.jpg';
 
 interface BannerPreset {
   id: string;
@@ -26,7 +27,7 @@ const BANNER_PRESETS: BannerPreset[] = [
   {
     id: 'modern-clinic',
     name: 'Modern Clinic',
-    url: 'https://images.unsplash.com/photo-1629909613654-28e377c37b09?auto=format&fit=crop&w=2400&q=80',
+    url: defaultLoginBanner,
   },
   {
     id: 'hospital-pavilion',
@@ -57,6 +58,7 @@ export const LoginPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
+  const [bannerFailed, setBannerFailed] = useState(false);
   const [is3DEnabled, setIs3DEnabled] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
       return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -73,6 +75,11 @@ export const LoginPage: React.FC = () => {
   const bgTargetRef = useRef<{ px: number; py: number }>({ px: 0, py: 0 });
 
   const currentBanner = BANNER_PRESETS[activeBannerIndex] || BANNER_PRESETS[0];
+  const resolvedBannerUrl = bannerFailed ? defaultLoginBanner : currentBanner.url;
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [activeBannerIndex]);
 
   useEffect(() => {
     let rafId = 0;
@@ -155,12 +162,24 @@ export const LoginPage: React.FC = () => {
       <div
         ref={bgParallaxRef}
         aria-hidden="true"
-        className="fixed inset-0 bg-cover bg-center bg-no-repeat transition-[background-image] duration-700 will-change-transform opacity-40 dark:opacity-20"
-        style={{
-          transform: 'scale(1.06)',
-          backgroundImage: `linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(244, 244, 245, 0.88) 50%, rgba(239, 246, 255, 0.85) 100%), url('${currentBanner.url}')`,
-        }}
-      />
+        className="fixed inset-0 will-change-transform pointer-events-none"
+        style={{ transform: 'scale(1.06)' }}
+      >
+        <img
+          src={resolvedBannerUrl}
+          alt=""
+          onError={() => {
+            if (!bannerFailed) setBannerFailed(true);
+          }}
+          className="w-full h-full object-cover object-center transition-opacity duration-700"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-br from-emerald-100/55 via-green-50/40 to-teal-100/55 dark:from-emerald-950/75 dark:via-zinc-950/65 dark:to-teal-950/70"
+          style={{
+            boxShadow: 'inset 0 0 140px 30px rgba(16, 185, 129, 0.22)',
+          }}
+        />
+      </div>
 
       {/* Interactive 3D Clinical Lattice Canvas (Background Only) */}
       <Interactive3DBackground enabled={is3DEnabled} pointerRef={pointerRef} />

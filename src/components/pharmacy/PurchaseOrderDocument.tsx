@@ -95,16 +95,8 @@ export const PurchaseOrderDocument: React.FC<PurchaseOrderDocumentProps> = ({
           <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{po.createdBy}</p>
         </div>
         <div>
-          <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Approved By</span>
-          <p className="font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
-            {po.approvedBy || 'Awaiting approval'}
-          </p>
-        </div>
-        <div>
-          <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Approved At</span>
-          <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">
-            {po.approvedAt || (po.approvedBy ? 'Not recorded' : 'Pending approval')}
-          </p>
+          <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Department</span>
+          <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{po.department || 'Pharmacy'}</p>
         </div>
       </div>
 
@@ -164,6 +156,33 @@ export const PurchaseOrderDocument: React.FC<PurchaseOrderDocumentProps> = ({
               {formatCurrency(po.grandTotal)}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Footer: Approval Details below Net Amount (shown in View, Print & Share) */}
+      <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 mt-2 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg px-4 py-3 flex-1 max-w-lg">
+          <div>
+            <span className="block text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Approved By
+            </span>
+            <p className="font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+              {po.approvedBy || 'Awaiting approval'}
+            </p>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Approved At
+            </span>
+            <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">
+              {po.approvedAt || (po.approvedBy ? 'Not recorded' : 'Pending approval')}
+            </p>
+          </div>
+        </div>
+        <div className="text-left sm:text-right text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+          <div className="sm:ml-auto w-44 border-b border-zinc-300 dark:border-zinc-700 mb-1.5 h-6" />
+          <p className="font-medium text-zinc-700 dark:text-zinc-300">Authorized Signatory</p>
+          <p className="text-[10px]">{po.approvedBy ? `Digitally approved by ${po.approvedBy}` : 'Pending approval'}</p>
         </div>
       </div>
     </div>

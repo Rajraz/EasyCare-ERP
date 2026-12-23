@@ -28,6 +28,15 @@ import {
   CornerDownLeft,
   TrendingUp,
   Scale,
+  BarChart3,
+  Boxes,
+  ShoppingCart,
+  Building2,
+  Clock,
+  AlertTriangle,
+  CalendarDays,
+  CalendarCheck2,
+  IndianRupee,
 } from 'lucide-react';
 import Drawer from '@mui/material/Drawer';
 import Tooltip from '@mui/material/Tooltip';
@@ -57,6 +66,15 @@ export type ActiveModule =
   | 'finance_bank'
   | 'finance_pnl'
   | 'finance_balance_sheet'
+  | 'reports_stock'
+  | 'reports_sales'
+  | 'reports_supplier'
+  | 'hrm_master'
+  | 'hrm_attendance'
+  | 'hrm_late'
+  | 'hrm_monthly'
+  | 'hrm_leave_permission'
+  | 'hrm_payroll'
   | 'operations'
   | 'masters';
 
@@ -88,7 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { hasAccess, logout, currentUser } = useAuth();
-  const { patients, beds, pharmacyItems, labOrders, leaves, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes } =
+  const { patients, beds, pharmacyItems, labOrders, leaves, permissions, attendance, staff, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes } =
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -108,10 +126,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_pnl' ||
       activeModule === 'finance_balance_sheet'
   );
+  const [reportsExpanded, setReportsExpanded] = useState(
+    () =>
+      activeModule === 'reports_stock' ||
+      activeModule === 'reports_sales' ||
+      activeModule === 'reports_supplier'
+  );
+  const [hrmExpanded, setHrmExpanded] = useState(
+    () =>
+      activeModule === 'hrm' ||
+      activeModule === 'hrm_master' ||
+      activeModule === 'hrm_attendance' ||
+      activeModule === 'hrm_late' ||
+      activeModule === 'hrm_monthly' ||
+      activeModule === 'hrm_leave_permission' ||
+      activeModule === 'hrm_payroll'
+  );
 
   const occupiedBedsCount = beds.filter((b) => b.status === 'occupied').length;
   const lowStockMedsCount = pharmacyItems.filter((m) => m.stockQuantity <= m.reorderLevel).length;
   const pendingLeavesCount = leaves.filter((l) => l.status === 'pending').length;
+  const pendingPermissionsCount = permissions.filter((p) => p.status === 'pending').length;
+  const lateAttendanceCount = attendance.filter((a) => a.status === 'late').length;
   const pendingLabCount = labOrders.filter(
     (o) => o.status === 'pending_sample' || o.status === 'processing'
   ).length;
@@ -197,6 +233,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             label: 'Finance & ERP',
             icon: Landmark,
             desc: 'PO, GRN, BRS, P&L & Balance Sheet',
+          },
+          {
+            id: 'reports_stock',
+            label: 'Reports',
+            icon: BarChart3,
+            desc: 'Stock, Sales & Supplier Reports',
           },
           {
             id: 'hrm',
@@ -343,7 +385,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
 
                 {group.items.map((item) => {
-                  const isAllowed = hasAccess(item.id);
+                  const isReportsGroup = item.id === 'reports_stock';
+                  const isHrmGroup = item.id === 'hrm';
+                  const isAllowed = hasAccess(isReportsGroup ? 'reports' : item.id);
                   const pharmacySection = activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance';
                   const financeSection =
                     activeModule === 'finance_po' ||
@@ -354,10 +398,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     activeModule === 'finance_bank' ||
                     activeModule === 'finance_pnl' ||
                     activeModule === 'finance_balance_sheet';
+                  const reportsSection =
+                    activeModule === 'reports_stock' ||
+                    activeModule === 'reports_sales' ||
+                    activeModule === 'reports_supplier';
+                  const hrmSection =
+                    activeModule === 'hrm_master' ||
+                    activeModule === 'hrm_attendance' ||
+                    activeModule === 'hrm_late' ||
+                    activeModule === 'hrm_monthly' ||
+                    activeModule === 'hrm_leave_permission' ||
+                    activeModule === 'hrm_payroll';
                   const isActive =
                     activeModule === item.id ||
                     (item.id === 'pharmacy' && pharmacySection) ||
-                    (item.id === 'finance' && financeSection);
+                    (item.id === 'finance' && financeSection) ||
+                    (isReportsGroup && reportsSection) ||
+                    (isHrmGroup && hrmSection);
                   const Icon = item.icon;
 
                   const button = (
@@ -378,6 +435,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           } else {
                             setFinanceExpanded((v) => !v);
                           }
+                        } else if (isReportsGroup) {
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setReportsExpanded(true);
+                          } else {
+                            setReportsExpanded((v) => !v);
+                          }
+                        } else if (isHrmGroup) {
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setHrmExpanded(true);
+                          } else {
+                            setHrmExpanded((v) => !v);
+                          }
                         } else handleItemClick(item.id);
                       }}
                       aria-expanded={
@@ -385,6 +456,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? pharmacyExpanded
                           : item.id === 'finance'
                           ? financeExpanded
+                          : isReportsGroup
+                          ? reportsExpanded
+                          : isHrmGroup
+                          ? hrmExpanded
                           : undefined
                       }
                       aria-current={isActive ? 'page' : undefined}
@@ -438,6 +513,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ))}
                           {item.id === 'finance' &&
                             (financeExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
+                            ))}
+                          {isReportsGroup &&
+                            (reportsExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
+                            ))}
+                          {isHrmGroup &&
+                            (hrmExpanded ? (
                               <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
@@ -572,6 +659,159 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
                             {financeSubItems.map(({ id, label, SubIcon, count }) => {
                               const subActive = activeModule === id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={cn(
+                                        'w-3.5 h-3.5 shrink-0',
+                                        subActive
+                                          ? 'text-blue-600 dark:text-blue-400'
+                                          : 'text-zinc-400 dark:text-zinc-500'
+                                      )}
+                                    />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (isReportsGroup) {
+                    const reportSubItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = [
+                      {
+                        id: 'reports_stock',
+                        label: 'Product-Wise Stock',
+                        SubIcon: Boxes,
+                        count: pharmacyItems.length,
+                      },
+                      {
+                        id: 'reports_sales',
+                        label: 'Sales Report',
+                        SubIcon: ShoppingCart,
+                      },
+                      {
+                        id: 'reports_supplier',
+                        label: 'Supplier-Wise Report',
+                        SubIcon: Building2,
+                      },
+                    ];
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        {button}
+                        {reportsExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {reportSubItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive = activeModule === id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={cn(
+                                        'w-3.5 h-3.5 shrink-0',
+                                        subActive
+                                          ? 'text-blue-600 dark:text-blue-400'
+                                          : 'text-zinc-400 dark:text-zinc-500'
+                                      )}
+                                    />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (isHrmGroup) {
+                    const hrmSubItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = [
+                      {
+                        id: 'hrm_master',
+                        label: 'Master',
+                        SubIcon: Users,
+                        count: staff.length,
+                      },
+                      {
+                        id: 'hrm_attendance',
+                        label: 'Daily Attendance',
+                        SubIcon: Clock,
+                        count: attendance.length,
+                      },
+                      {
+                        id: 'hrm_late',
+                        label: 'Daily Late',
+                        SubIcon: AlertTriangle,
+                        count: lateAttendanceCount,
+                      },
+                      {
+                        id: 'hrm_monthly',
+                        label: 'Monthly Attendance',
+                        SubIcon: CalendarDays,
+                      },
+                      {
+                        id: 'hrm_leave_permission',
+                        label: 'Leave & Permission',
+                        SubIcon: CalendarCheck2,
+                        count: pendingLeavesCount + pendingPermissionsCount,
+                      },
+                      {
+                        id: 'hrm_payroll',
+                        label: 'Payroll',
+                        SubIcon: IndianRupee,
+                      },
+                    ];
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        {button}
+                        {hrmExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {hrmSubItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive =
+                                activeModule === id || (id === 'hrm_master' && activeModule === 'hrm');
                               return (
                                 <button
                                   type="button"

@@ -34,8 +34,10 @@ import {
   History,
   FileEdit,
   CheckCircle,
+  Eye,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   FinancialTransaction,
   PurchaseOrder,
@@ -55,7 +57,8 @@ import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { StatCard } from '../common/StatCard';
-import { formatCurrency, formatDate } from '../../lib/utils';
+import { PurchaseOrderDocument } from '../pharmacy/PurchaseOrderDocument';
+import { formatApprovalTimestamp, formatCurrency, formatDate } from '../../lib/utils';
 import { DEFAULT_PAYMENT_TERM, PAYMENT_TERMS_OPTIONS } from '../../lib/paymentTerms';
 import { printDocumentContent } from '../../lib/print';
 import {
@@ -117,6 +120,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
     getBalanceSheetStatement,
     hospitalProfile,
   } = useHospital();
+
+  const { currentUser, currentRole } = useAuth();
+  const isAdmin =
+    currentRole === 'super_admin' ||
+    (currentUser?.username || '').toLowerCase() === 'admin' ||
+    (currentUser?.designation || '').toLowerCase().includes('director') ||
+    (currentUser?.designation || '').toLowerCase().includes('admin');
+
+  const handleApproveFinancePo = (po: PurchaseOrder) => {
+    const approver = currentUser?.fullName || currentUser?.username || 'Admin';
+    const approvedAt = formatApprovalTimestamp();
+    updatePurchaseOrderStatus(po.id, 'approved', approver, approvedAt);
+    if (selectedPoForView?.id === po.id) {
+      setSelectedPoForView({ ...po, status: 'approved', approvedBy: approver, approvedAt });
+    }
+    setAutoReconcileFeedback(`Purchase Order ${po.poNumber} approved by ${approver} at ${approvedAt}.`);
+    setTimeout(() => setAutoReconcileFeedback(null), 5000);
+  };
 
   const [activeTab, setActiveTab] = useState<FinanceTab>(initialTab);
 
@@ -1860,24 +1881,70 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
       {/* ============================================================ */}
       {/* TAB 2: PURCHASE ORDERS (PO)                                   */}
       {/* ============================================================ */}
-      {activeTab === 'po' && (
-        <div className="space-y-4">
-          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 space-y-3.5">
+      {activeTab === 'po' && (() => {
+        const totalPoValue = filteredPurchaseOrders.reduce((sum, p) => sum + (p.grandTotal || 0), 0);
+        const pendingPoCount = purchaseOrders.filter((p) => p.status === 'pending_approval').length;
+        const openPoCount = purchaseOrders.filter(
+          (p) => p.status === 'approved' || p.status === 'partially_received'
+        ).length;
+        const completedPoCount = purchaseOrders.filter((p) => p.status === 'completed').length;
+        const statusCount = (s: string) =>
+          s === 'all' ? purchaseOrders.length : purchaseOrders.filter((p) => p.status === s).length;
+
+        return (
+        <div className="space-y-5 font-sans">
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Total Purchase Orders"
+              value={purchaseOrders.length}
+              subtitle={`${completedPoCount} completed`}
+              icon={FileText}
+              color="blue"
+            />
+            <StatCard
+              title="Pending Approval"
+              value={pendingPoCount}
+              subtitle="Awaiting admin sign-off"
+              icon={Clock}
+              color="amber"
+            />
+            <StatCard
+              title="Approved / Open"
+              value={openPoCount}
+              subtitle="Ready for GRN inward"
+              icon={PackageCheck}
+              color="emerald"
+            />
+            <StatCard
+              title="Filtered PO Value"
+              value={formatCurrency(totalPoValue)}
+              subtitle={`${filteredPurchaseOrders.length} shown`}
+              icon={IndianRupee}
+              color="indigo"
+            />
+          </div>
+
+          {/* Filter & Action Card */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5">
             {/* Row 1: Title + Create PO Button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-800">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-200 dark:border-zinc-800">
+              <div>
+                <h2 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
                   <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  Purchase Orders
+                  All Purchase Orders
+                  <span className="text-xs font-medium px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 tabular-nums">
+                    {filteredPurchaseOrders.length}
+                  </span>
                 </h2>
-                <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
-                  {filteredPurchaseOrders.length}
-                </span>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Track, approve, view, print, and inward GRNs against hospital purchase orders.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsNewPoModalOpen(true)}
-                className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs sm:text-sm rounded transition-opacity inline-flex items-center gap-1.5"
+                className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs sm:text-sm rounded-md transition-opacity inline-flex items-center gap-1.5"
               >
                 <PlusCircle className="w-4 h-4" />
                 Create PO
@@ -1946,7 +2013,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
               </div>
             </div>
 
-            {/* Row 3: Status Filter Pills + Reset */}
+            {/* Row 3: Status Filter Pills with Counts + Reset */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
                 {['all', 'pending_approval', 'approved', 'partially_received', 'completed'].map((status) => (
@@ -1954,13 +2021,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
                     key={status}
                     type="button"
                     onClick={() => setPoStatusFilter(status)}
-                    className={`px-3 py-1.5 rounded-md capitalize font-medium transition-colors ${
+                    className={`px-3 py-1.5 rounded-md capitalize font-medium transition-colors inline-flex items-center gap-1.5 ${
                       poStatusFilter === status
-                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                        ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                     }`}
                   >
-                    {status.replace(/_/g, ' ')}
+                    <span>{status.replace(/_/g, ' ')}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-700/70 text-zinc-700 dark:text-zinc-300 tabular-nums">
+                      {statusCount(status)}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -1984,136 +2054,243 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[900px]">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
-                <tr>
-                  <th className="py-3 px-3 w-12 text-center">S.No</th>
-                  <th className="py-3 px-4">PO Number</th>
-                  <th className="py-3 px-4">Vendor & Department</th>
-                  <th className="py-3 px-4">Order Date</th>
-                  <th className="py-3 px-4">Items / Qty</th>
-                  <th className="py-3 px-4">Grand Total</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredPurchaseOrders.length === 0 ? (
+          {/* Purchase Orders Data Table */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-x-auto max-h-[560px]">
+              <table className="w-full text-left text-xs min-w-[1040px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px] tracking-wide">
                   <tr>
-                    <td colSpan={8} className="py-12 px-4 text-center text-slate-500">
-                      No purchase orders match the selected filters.
-                    </td>
+                    <th className="py-3 px-3 w-12 text-center">S.No</th>
+                    <th className="py-3 px-4">PO Number</th>
+                    <th className="py-3 px-4">Supplier &amp; Department</th>
+                    <th className="py-3 px-4">Order / Delivery</th>
+                    <th className="py-3 px-4">Items / Qty</th>
+                    <th className="py-3 px-4 text-right">Grand Total</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Approval</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
-                ) : (
-                filteredPurchaseOrders.map((po, idx) => (
-                  <tr key={po.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-3 text-center text-slate-500 tabular-nums">{idx + 1}</td>
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      <div className="flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-emerald-600" />
-                        <span>{po.poNumber}</span>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-800">{po.vendorName}</div>
-                      <div className="text-[11px] text-slate-500">{po.department}</div>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">{po.orderDate}</td>
-                    <td className="py-3.5 px-4">
-                      <span className="font-semibold text-slate-800">{po.items.length} Line Items</span>
-                      <p className="text-[11px] text-slate-500">
-                        {po.items.reduce((acc, i) => acc + i.quantity, 0)} Units total
-                      </p>
-                    </td>
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      {formatCurrency(po.grandTotal)}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <Badge
-                        variant={
-                          po.status === 'completed'
-                            ? 'success'
-                            : po.status === 'approved'
-                            ? 'info'
-                            : po.status === 'partially_received'
-                            ? 'warning'
-                            : 'neutral'
-                        }
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {filteredPurchaseOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-14 px-4 text-center">
+                        <FileText className="w-7 h-7 text-zinc-300 dark:text-zinc-600 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          No purchase orders match the selected filters.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPurchaseOrders.map((po, idx) => (
+                      <tr
+                        key={po.id}
+                        className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors"
                       >
-                        {po.status.replace('_', ' ')}
-                      </Badge>
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => setSelectedPoForView(po)}
-                          className="px-2.5 py-1 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg font-semibold transition-colors"
-                        >
-                          View Details
-                        </button>
-                        {po.status !== 'completed' && (
+                        <td className="py-3.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <button
-                            onClick={() => {
-                              setGrnForm((prev) => ({
-                                ...prev,
-                                poId: po.id,
-                                vendorName: po.vendorName,
-                              }));
-                              setGrnItems(
-                                po.items.map((i) => ({
-                                  itemName: i.itemName,
-                                  orderedQty: i.quantity,
-                                  receivedQty: i.quantity,
-                                  acceptedQty: i.quantity,
-                                  rejectedQty: 0,
-                                  rejectionReason: '',
-                                  unit: i.unit,
-                                  unitPrice: i.unitPrice,
-                                  batchNumber: `BATCH-${Math.floor(100 + Math.random() * 900)}`,
-                                  expiryDate: '12-2028',
-                                }))
-                              );
-                              setIsNewGrnModalOpen(true);
-                            }}
-                            className="px-2.5 py-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg font-semibold transition-colors flex items-center gap-1"
+                            type="button"
+                            onClick={() => setSelectedPoForView(po)}
+                            className="font-mono font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1.5"
                           >
-                            <PackageCheck className="w-3.5 h-3.5" />
-                            Receive GRN
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span>{po.poNumber}</span>
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-medium text-zinc-900 dark:text-white">{po.vendorName}</div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{po.department}</div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                          <div className="text-zinc-800 dark:text-zinc-200">{po.orderDate}</div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            Due: {po.expectedDeliveryDate || '—'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                          <span className="font-medium text-zinc-900 dark:text-white">
+                            {po.items.length} Line{po.items.length === 1 ? '' : 's'}
+                          </span>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {po.items.reduce((acc, i) => acc + i.quantity, 0)} Units
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                          {formatCurrency(po.grandTotal)}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <Badge
+                            variant={
+                              po.status === 'completed'
+                                ? 'success'
+                                : po.status === 'approved'
+                                ? 'info'
+                                : po.status === 'partially_received' || po.status === 'pending_approval'
+                                ? 'warning'
+                                : po.status === 'cancelled'
+                                ? 'danger'
+                                : 'neutral'
+                            }
+                            size="sm"
+                          >
+                            <span className="capitalize">{po.status.replace(/_/g, ' ')}</span>
+                          </Badge>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {po.approvedBy ? (
+                            <div>
+                              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                {po.approvedBy}
+                              </p>
+                              {po.approvedAt && (
+                                <p className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                                  {po.approvedAt}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                              Pending
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPoForView(po)}
+                              className="px-2.5 py-1.5 text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium transition-colors inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                              View
+                            </button>
+                            {isAdmin && po.status === 'pending_approval' && (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveFinancePo(po)}
+                                className="px-2.5 py-1.5 text-white bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 rounded-md font-medium transition-opacity inline-flex items-center gap-1"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Approve
+                              </button>
+                            )}
+                            {po.status !== 'completed' && po.status !== 'pending_approval' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setGrnForm((prev) => ({
+                                    ...prev,
+                                    poId: po.id,
+                                    vendorName: po.vendorName,
+                                  }));
+                                  setGrnItems(
+                                    po.items.map((i) => ({
+                                      itemName: i.itemName,
+                                      orderedQty: i.quantity,
+                                      receivedQty: i.quantity,
+                                      acceptedQty: i.quantity,
+                                      rejectedQty: 0,
+                                      rejectionReason: '',
+                                      unit: i.unit,
+                                      unitPrice: i.unitPrice,
+                                      batchNumber: `BATCH-${Math.floor(100 + Math.random() * 900)}`,
+                                      expiryDate: '12-2028',
+                                    }))
+                                  );
+                                  setIsNewGrnModalOpen(true);
+                                }}
+                                className="px-2.5 py-1.5 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-md font-medium transition-colors inline-flex items-center gap-1"
+                              >
+                                <PackageCheck className="w-3.5 h-3.5" />
+                                GRN
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* TAB 3: GOODS RECEIPT NOTE (GRN)                              */}
       {/* ============================================================ */}
-      {activeTab === 'grn' && (
-        <div className="space-y-4">
-          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 space-y-3.5">
+      {activeTab === 'grn' && (() => {
+        const filteredAcceptedValue = filteredGoodsReceiptNotes.reduce(
+          (sum, g) => sum + (g.totalAcceptedAmount || 0),
+          0
+        );
+        const passedCount = goodsReceiptNotes.filter((g) => g.qcStatus === 'passed').length;
+        const partialOrFailedCount = goodsReceiptNotes.filter(
+          (g) => g.qcStatus === 'partial_pass' || g.qcStatus === 'failed'
+        ).length;
+        const qcCount = (status: string) =>
+          status === 'all'
+            ? goodsReceiptNotes.length
+            : goodsReceiptNotes.filter((g) => g.qcStatus === status).length;
+
+        return (
+        <div className="space-y-5 font-sans">
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Total GRNs"
+              value={goodsReceiptNotes.length}
+              subtitle={`${passedCount} QC passed`}
+              icon={PackageCheck}
+              color="blue"
+            />
+            <StatCard
+              title="QC Passed"
+              value={passedCount}
+              subtitle="Verified & stocked"
+              icon={CheckCircle2}
+              color="emerald"
+            />
+            <StatCard
+              title="Partial / Rejected"
+              value={partialOrFailedCount}
+              subtitle="Review or debit note"
+              icon={AlertCircle}
+              color="amber"
+            />
+            <StatCard
+              title="Accepted Value"
+              value={formatCurrency(filteredAcceptedValue)}
+              subtitle={`${filteredGoodsReceiptNotes.length} shown`}
+              icon={IndianRupee}
+              color="indigo"
+            />
+          </div>
+
+          {/* Filter & Action Card */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 sm:p-5 space-y-3.5">
             {/* Row 1: Title + Inward New GRN Button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-800">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-zinc-200 dark:border-zinc-800">
+              <div>
+                <h2 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
                   <PackageCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   All GRN
+                  <span className="text-xs font-medium px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 tabular-nums">
+                    {filteredGoodsReceiptNotes.length}
+                  </span>
                 </h2>
-                <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
-                  {filteredGoodsReceiptNotes.length}
-                </span>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Review inward goods receipts, ordered vs received quantities, QC status, and linked purchase bills.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsNewGrnModalOpen(true)}
-                className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs sm:text-sm rounded transition-opacity inline-flex items-center gap-1.5"
+                className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs sm:text-sm rounded-md transition-opacity inline-flex items-center gap-1.5"
               >
                 <PackageCheck className="w-4 h-4" />
                 Inward New GRN
@@ -2126,7 +2303,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
                 <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search GRN number, PO, or supplier..."
+                  placeholder="Search GRN number, PO, challan or supplier..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
@@ -2168,7 +2345,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
               </div>
             </div>
 
-            {/* Row 3: QC Status Pills + Reset */}
+            {/* Row 3: QC Status Pills with Counts + Reset */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
                 {([
@@ -2181,13 +2358,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
                     key={val}
                     type="button"
                     onClick={() => setGrnQcFilter(val)}
-                    className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
                       grnQcFilter === val
-                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                        ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                     }`}
                   >
-                    {label}
+                    <span>{label}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-700/70 text-zinc-700 dark:text-zinc-300 tabular-nums">
+                      {qcCount(val)}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -2210,148 +2390,172 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[960px]">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
-                <tr>
-                  <th className="py-3 px-3 w-12 text-center">S.No</th>
-                  <th className="py-3 px-4">GRN Number</th>
-                  <th className="py-3 px-4">Supplier & Delivery Challan</th>
-                  <th className="py-3 px-4 text-center">Ord / Recv Qty</th>
-                  <th className="py-3 px-4">Receipt Date</th>
-                  <th className="py-3 px-4">Accepted Value</th>
-                  <th className="py-3 px-4">QC Status</th>
-                  <th className="py-3 px-4">Debit Note</th>
-                  <th className="py-3 px-4 text-right">Inward Bill & Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredGoodsReceiptNotes.length === 0 ? (
+          {/* GRN Data Table */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-x-auto max-h-[560px]">
+              <table className="w-full text-left text-xs min-w-[1060px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px] tracking-wide">
                   <tr>
-                    <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
-                      No GRN records match the selected filters.
-                    </td>
+                    <th className="py-3 px-3 w-12 text-center">S.No</th>
+                    <th className="py-3 px-4">GRN Number</th>
+                    <th className="py-3 px-4">Supplier &amp; Challan</th>
+                    <th className="py-3 px-4 text-center">Ord / Recv / Acc</th>
+                    <th className="py-3 px-4">Receipt Date</th>
+                    <th className="py-3 px-4 text-right">Accepted Value</th>
+                    <th className="py-3 px-4">QC Status</th>
+                    <th className="py-3 px-4">Debit Note</th>
+                    <th className="py-3 px-4 text-right">Bill &amp; Actions</th>
                   </tr>
-                ) : (
-                filteredGoodsReceiptNotes.map((grn, idx) => (
-                  <tr key={grn.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-3 text-center text-slate-500 tabular-nums">{idx + 1}</td>
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      <div className="flex items-center gap-2">
-                        <PackageCheck className="w-4 h-4 text-teal-600" />
-                        <div>
-                          <span>{grn.grnNumber}</span>
-                          {grn.poNumber && (
-                            <span className="block text-[10px] text-slate-400 font-normal">
-                              Ref: {grn.poNumber}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-800">{grn.vendorName}</div>
-                      <div className="text-[11px] text-slate-500">Challan: {grn.invoiceOrChallanNo}</div>
-                    </td>
-                    <td className="py-3.5 px-4 text-center tabular-nums">
-                      <span className="font-semibold text-slate-800">
-                        {grn.items.reduce((s, i) => s + (i.orderedQty || 0), 0)}
-                      </span>
-                      <span className="text-slate-400"> / </span>
-                      <span className="font-semibold text-blue-700">
-                        {grn.items.reduce((s, i) => s + (i.receivedQty || 0), 0)}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">{grn.receiptDate}</td>
-                    <td className="py-3.5 px-4 font-bold text-slate-900">
-                      {formatCurrency(grn.totalAcceptedAmount)}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <Badge
-                        variant={
-                          grn.qcStatus === 'passed'
-                            ? 'success'
-                            : grn.qcStatus === 'partial_pass'
-                            ? 'warning'
-                            : 'danger'
-                        }
-                      >
-                        {grn.qcStatus === 'passed'
-                          ? 'QC Passed'
-                          : grn.qcStatus === 'partial_pass'
-                          ? 'Partial Pass'
-                          : 'QC Rejected'}
-                      </Badge>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      {grn.hasDebitNoteGenerated ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                          <CornerDownLeft className="w-3 h-3" />
-                          {grn.debitNoteNumber}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 text-xs">None</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {/* Direct Inward Purchase Bill Action & Clearance */}
-                        {grn.hasBillGenerated ? (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              onClick={() => {
-                                const b = purchaseBills.find(
-                                  (bill) => bill.grnId === grn.id || bill.id === grn.purchaseBillId
-                                );
-                                if (b) setSelectedBillForView(b);
-                              }}
-                              className="px-2.5 py-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors"
-                              title="View Inward Purchase Bill details"
-                            >
-                              <Receipt className="w-3.5 h-3.5" />
-                              Bill: {grn.purchaseBillNumber || 'Inwarded'}
-                            </button>
-                            <button
-                              onClick={() => {
-                                const b = purchaseBills.find(
-                                  (bill) => bill.grnId === grn.id || bill.id === grn.purchaseBillId
-                                );
-                                if (b) handleOpenEditBillModal(b);
-                              }}
-                              className="px-2 py-1 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition-colors"
-                              title="Clearance verification & update bill"
-                            >
-                              <FileEdit className="w-3.5 h-3.5" />
-                              Clear / Update
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => handleInwardBillFromGrn(grn)}
-                            className="px-2.5 py-1 text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg font-bold text-[11px] flex items-center gap-1 shadow-xs transition-colors"
-                            title="Convert completed GRN to Inward Purchase Bill and open clearance inspector"
-                          >
-                            <Receipt className="w-3.5 h-3.5" />
-                            Inward & Clear Bill
-                          </button>
-                        )}
-
-                        <button
-                          onClick={() => setSelectedGrnForView(grn)}
-                          className="px-2.5 py-1 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg font-semibold transition-colors"
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {filteredGoodsReceiptNotes.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-14 px-4 text-center">
+                        <PackageCheck className="w-7 h-7 text-zinc-300 dark:text-zinc-600 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          No GRN records match the selected filters.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredGoodsReceiptNotes.map((grn, idx) => {
+                      const orderedTotal = grn.items.reduce((s, i) => s + (i.orderedQty || 0), 0);
+                      const receivedTotal = grn.items.reduce((s, i) => s + (i.receivedQty || 0), 0);
+                      const acceptedTotal = grn.items.reduce((s, i) => s + (i.acceptedQty || 0), 0);
+                      return (
+                        <tr
+                          key={grn.id}
+                          className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors"
                         >
-                          Inspection
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-                )}
-              </tbody>
-            </table>
+                          <td className="py-3.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedGrnForView(grn)}
+                              className="font-mono font-semibold text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-1.5"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>{grn.grnNumber}</span>
+                            </button>
+                            {grn.poNumber && (
+                              <span className="block text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">
+                                PO: {grn.poNumber}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-medium text-zinc-900 dark:text-white">{grn.vendorName}</div>
+                            <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">
+                              Challan: {grn.invoiceOrChallanNo}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-center whitespace-nowrap tabular-nums">
+                            <span className="text-zinc-600 dark:text-zinc-400">{orderedTotal}</span>
+                            <span className="text-zinc-400"> / </span>
+                            <span className="font-medium text-blue-700 dark:text-blue-400">{receivedTotal}</span>
+                            <span className="text-zinc-400"> / </span>
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">{acceptedTotal}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-zinc-700 dark:text-zinc-300 whitespace-nowrap tabular-nums">
+                            {grn.receiptDate}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                            {formatCurrency(grn.totalAcceptedAmount)}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <Badge
+                              variant={
+                                grn.qcStatus === 'passed'
+                                  ? 'success'
+                                  : grn.qcStatus === 'partial_pass'
+                                  ? 'warning'
+                                  : 'danger'
+                              }
+                              size="sm"
+                            >
+                              {grn.qcStatus === 'passed'
+                                ? 'QC Passed'
+                                : grn.qcStatus === 'partial_pass'
+                                ? 'Partial Pass'
+                                : 'QC Rejected'}
+                            </Badge>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {grn.hasDebitNoteGenerated ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-900">
+                                <CornerDownLeft className="w-3 h-3" />
+                                {grn.debitNoteNumber}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-400 text-[11px]">None</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {grn.hasBillGenerated ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const b = purchaseBills.find(
+                                        (bill) => bill.grnId === grn.id || bill.id === grn.purchaseBillId
+                                      );
+                                      if (b) setSelectedBillForView(b);
+                                    }}
+                                    className="px-2.5 py-1.5 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 rounded-md font-medium text-[11px] inline-flex items-center gap-1 transition-colors"
+                                    title="View Inward Purchase Bill"
+                                  >
+                                    <Receipt className="w-3.5 h-3.5" />
+                                    {grn.purchaseBillNumber || 'Bill'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const b = purchaseBills.find(
+                                        (bill) => bill.grnId === grn.id || bill.id === grn.purchaseBillId
+                                      );
+                                      if (b) handleOpenEditBillModal(b);
+                                    }}
+                                    className="px-2.5 py-1.5 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-md font-medium text-[11px] inline-flex items-center gap-1 transition-colors"
+                                    title="Clearance verification & update bill"
+                                  >
+                                    <FileEdit className="w-3.5 h-3.5" />
+                                    Clear
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleInwardBillFromGrn(grn)}
+                                  className="px-2.5 py-1.5 text-white bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 rounded-md font-medium text-[11px] inline-flex items-center gap-1 transition-opacity"
+                                  title="Convert completed GRN to Inward Purchase Bill"
+                                >
+                                  <Receipt className="w-3.5 h-3.5" />
+                                  Inward Bill
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedGrnForView(grn)}
+                                className="px-2.5 py-1.5 text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium text-[11px] inline-flex items-center gap-1 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                                View
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* TAB 4: DEBIT NOTES                                            */}
@@ -2671,248 +2875,301 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
       {/* TAB 6: BANK RECONCILIATION (BRS)                              */}
       {/* ============================================================ */}
       {activeTab === 'brs' && (
-        <div className="space-y-6">
-          {/* Bank Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">Statement Balance</span>
-              <p className="text-2xl font-extrabold text-slate-900 mt-2">
-                {formatCurrency(activeBank?.currentStatementBalance || 4892450)}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                {activeBank?.bankName} &bull; A/c: {activeBank?.accountNumber}
-              </p>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">ERP Book Balance</span>
-              <p className="text-2xl font-extrabold text-slate-900 mt-2">
-                {formatCurrency(activeBank?.erpBookBalance || 4946450)}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">Hospital general ledger cash book</p>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase text-slate-400">BRS Status</span>
-                <span className="text-xs font-bold text-emerald-600">{brsReconciledPercentage}% Reconciled</span>
+        <div className="space-y-5 font-sans">
+          {/* Tally-Style Bank Account Header & Actions */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+                <Landmark className="w-5 h-5" />
               </div>
-              <p className="text-2xl font-extrabold text-amber-600 mt-2">
-                {formatCurrency(activeBank?.unreconciledDifference || 54000)}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">Timing difference (Cheques in transit)</p>
-            </div>
-          </div>
-
-          {/* Action Header & Upload Section */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="font-bold text-slate-900 text-sm">
-                Bank Statement Transactions & Match Engine
-              </h2>
-              <p className="text-xs text-slate-500">
-                Upload bank e-statements (CSV / Excel) or run smart automatic matching against ERP ledger.
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-white">
+                    {activeBank?.bankName || 'HDFC Bank'} — Bank Book
+                  </h2>
+                  <Badge variant={brsReconciledPercentage === 100 ? 'success' : 'warning'} size="sm">
+                    {brsReconciledPercentage}% Reconciled
+                  </Badge>
+                </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                  A/c No: <span className="font-mono font-medium text-zinc-700 dark:text-zinc-300">{activeBank?.accountNumber || '—'}</span>
+                  {activeBank?.ifscCode ? ` · IFSC: ${activeBank.ifscCode}` : ''}
+                  {' · '}Ledger Statement (Tally Format)
+                </p>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
+                type="button"
                 onClick={handleAutoReconcileClick}
-                className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium rounded-md transition-opacity inline-flex items-center gap-1.5"
               >
-                <Sparkles className="w-4 h-4" />
-                Run Smart Auto-Reconcile
+                <Sparkles className="w-3.5 h-3.5" />
+                Auto-Reconcile
               </button>
               <button
+                type="button"
                 onClick={() => setIsUploadStatementModalOpen(true)}
-                className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
+                className="px-3 py-2 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium rounded-md transition-colors inline-flex items-center gap-1.5"
               >
-                <UploadCloud className="w-4 h-4" />
+                <UploadCloud className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 Upload File
               </button>
               <button
-                onClick={loadDemoBankStatement}
-                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition-colors flex items-center gap-1.5"
+                type="button"
+                onClick={() => printDocumentContent('bank-book-print-content', 'po-print-sheet', 'printing-po')}
+                className="px-3 py-2 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium rounded-md transition-colors inline-flex items-center gap-1.5"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-                Reset HDFC Demo
+                <Printer className="w-3.5 h-3.5 text-zinc-500" />
+                Print
+              </button>
+              <button
+                type="button"
+                onClick={loadDemoBankStatement}
+                className="px-3 py-2 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 font-medium rounded-md transition-colors inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
+                Reset Demo
               </button>
             </div>
           </div>
 
-          {/* Bank Statement Opening / Debit / Credit / Closing Summary Strip */}
+          {/* Single Unified 4-Card Summary Strip: Opening, Debit, Credit, Closing */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white dark:bg-zinc-950 p-4 rounded-xl border border-slate-200 dark:border-zinc-800">
-              <p className="text-[11px] font-semibold uppercase text-slate-500">Opening Balance</p>
-              <p className="text-xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
-                {formatCurrency(bankStatementLedger.openingBalance)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Brought forward balance</p>
-            </div>
-            <div className="bg-white dark:bg-zinc-950 p-4 rounded-xl border border-slate-200 dark:border-zinc-800">
-              <p className="text-[11px] font-semibold uppercase text-slate-500">Total Debit (Withdrawals)</p>
-              <p className="text-xl font-bold text-rose-600 dark:text-rose-400 mt-1 tabular-nums">
-                {formatCurrency(bankStatementLedger.totalDebit)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {bankStatementLedger.isFiltered ? 'Filtered rows' : 'All statement outflows'}
-              </p>
-            </div>
-            <div className="bg-white dark:bg-zinc-950 p-4 rounded-xl border border-slate-200 dark:border-zinc-800">
-              <p className="text-[11px] font-semibold uppercase text-slate-500">Total Credit (Deposits)</p>
-              <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-                {formatCurrency(bankStatementLedger.totalCredit)}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {bankStatementLedger.isFiltered ? 'Filtered rows' : 'All statement inflows'}
-              </p>
-            </div>
-            <div className="bg-white dark:bg-zinc-950 p-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/40 dark:bg-blue-950/20">
-              <p className="text-[11px] font-semibold uppercase text-blue-700 dark:text-blue-400">Closing Balance</p>
-              <p className="text-xl font-bold text-blue-700 dark:text-blue-400 mt-1 tabular-nums">
-                {formatCurrency(bankStatementLedger.closingBalance)}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Opening + Credit − Debit</p>
-            </div>
+            <StatCard
+              title="Opening Balance"
+              value={formatCurrency(bankStatementLedger.openingBalance)}
+              subtitle="Brought forward (b/f)"
+              icon={Landmark}
+              color="blue"
+            />
+            <StatCard
+              title="Total Debit (Out)"
+              value={formatCurrency(bankStatementLedger.totalDebit)}
+              subtitle="Payments & withdrawals"
+              icon={TrendingDown}
+              color="rose"
+            />
+            <StatCard
+              title="Total Credit (In)"
+              value={formatCurrency(bankStatementLedger.totalCredit)}
+              subtitle="Receipts & deposits"
+              icon={TrendingUp}
+              color="emerald"
+            />
+            <StatCard
+              title="Closing Balance"
+              value={formatCurrency(bankStatementLedger.closingBalance)}
+              subtitle={`ERP Book: ${formatCurrency(activeBank?.erpBookBalance || 4946450)}`}
+              icon={Scale}
+              color="indigo"
+            />
           </div>
 
-          {/* Bank Statement Transactions Table */}
-          <div className="bg-white dark:bg-zinc-950 rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
-            <div className="p-4 bg-slate-50 dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Tally-Style Bank Book Ledger Table */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            {/* Search & Reconciliation Filter Bar */}
+            <div className="px-4 py-3 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
               <div className="relative w-full sm:w-80">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Filter statement rows by ref or desc..."
+                  placeholder="Search particulars, ref or cheque no..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 font-medium"
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
-              <div className="flex items-center gap-1 bg-white dark:bg-zinc-950 p-1 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs">
-                {(['all', 'reconciled', 'unmatched'] as const).map((filter) => (
+              <div className="inline-flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 p-1 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs">
+                {([
+                  ['all', 'All', bankStatements.length],
+                  ['reconciled', 'Reconciled', matchedBankTransactionsCount],
+                  ['unmatched', 'Unmatched', unmatchedBankTransactionsCount],
+                ] as const).map(([filter, label, count]) => (
                   <button
                     key={filter}
+                    type="button"
                     onClick={() => setBrsFilter(filter)}
-                    className={`px-3 py-1 rounded-lg capitalize font-semibold transition-all ${
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
                       brsFilter === filter
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                        ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                     }`}
                   >
-                    {filter}
+                    <span>{label}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-700/70 text-zinc-700 dark:text-zinc-300 tabular-nums">
+                      {count}
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="overflow-x-auto max-h-[540px]">
-              <table className="w-full text-left text-xs min-w-[1060px]">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 font-bold uppercase text-[11px]">
-                  <tr>
-                    <th className="py-3 px-3 w-12 text-center">S.No</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Description / Narration</th>
-                    <th className="py-3 px-4">Reference No</th>
-                    <th className="py-3 px-4 text-right">Debit (₹)</th>
-                    <th className="py-3 px-4 text-right">Credit (₹)</th>
-                    <th className="py-3 px-4 text-right">Closing Bal (₹)</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">Action</th>
+            {/* Ledger Book Grid (with subtle Tally vertical column guides) */}
+            <div id="bank-book-print-content" className="overflow-x-auto max-h-[580px]">
+              <table className="w-full text-left text-xs min-w-[1080px] border-collapse">
+                <thead className="sticky top-0 z-10 bg-zinc-100 dark:bg-zinc-900 border-b-2 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 font-semibold uppercase text-[11px] tracking-wide">
+                  <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
+                    <th className="py-2.5 px-2.5 w-11 text-center">S.No</th>
+                    <th className="py-2.5 px-3 w-24">Date</th>
+                    <th className="py-2.5 px-3">Particulars</th>
+                    <th className="py-2.5 px-2.5 w-24 text-center">Vch Type</th>
+                    <th className="py-2.5 px-3 w-36">Ref / Chq No</th>
+                    <th className="py-2.5 px-3 w-32 text-right">Debit (₹)</th>
+                    <th className="py-2.5 px-3 w-32 text-right">Credit (₹)</th>
+                    <th className="py-2.5 px-3 w-36 text-right">Balance (₹)</th>
+                    <th className="py-2.5 px-3 w-32 text-center" data-print-hide="true">BRS</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 font-medium">
-                  {/* Opening Balance Row */}
-                  <tr className="bg-slate-50/80 dark:bg-zinc-900/60 font-semibold">
-                    <td className="py-3 px-3 text-center text-slate-400">—</td>
-                    <td className="py-3 px-4 text-slate-500 whitespace-nowrap">Opening</td>
-                    <td className="py-3 px-4 text-slate-800 dark:text-zinc-200">Opening Balance Brought Forward</td>
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-400">—</td>
-                    <td className="py-3 px-4 text-right text-slate-400 tabular-nums">—</td>
-                    <td className="py-3 px-4 text-right text-slate-400 tabular-nums">—</td>
-                    <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                      {formatCurrency(bankStatementLedger.openingBalance)}
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {/* Tally Opening Balance Row */}
+                  <tr className="bg-blue-50/40 dark:bg-blue-950/20 font-semibold divide-x divide-zinc-200/80 dark:divide-zinc-800">
+                    <td className="py-2.5 px-2.5 text-center text-zinc-400">—</td>
+                    <td className="py-2.5 px-3 text-zinc-500 whitespace-nowrap tabular-nums">Opening</td>
+                    <td className="py-2.5 px-3 text-zinc-900 dark:text-white italic">
+                      <span className="not-italic text-[10px] font-semibold uppercase text-blue-600 dark:text-blue-400 mr-1.5">To</span>
+                      Opening Balance b/f
                     </td>
-                    <td className="py-3 px-4 text-center text-slate-400">—</td>
-                    <td className="py-3 px-4 text-right text-slate-400">—</td>
+                    <td className="py-2.5 px-2.5 text-center text-[10px] uppercase text-zinc-500">Opening</td>
+                    <td className="py-2.5 px-3 text-zinc-400">—</td>
+                    <td className="py-2.5 px-3 text-right text-zinc-400 tabular-nums">—</td>
+                    <td className="py-2.5 px-3 text-right text-zinc-400 tabular-nums">—</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                      {formatCurrency(bankStatementLedger.openingBalance)}
+                      <span className="ml-1 text-[10px] font-semibold text-blue-600 dark:text-blue-400">Dr</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center text-zinc-400" data-print-hide="true">—</td>
                   </tr>
 
                   {bankStatementLedger.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 px-4 text-center text-slate-500">
-                        No data found
+                      <td colSpan={9} className="py-14 px-4 text-center">
+                        <Landmark className="w-7 h-7 text-zinc-300 dark:text-zinc-600 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No data found</p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          No bank statement entries match your filter.
+                        </p>
                       </td>
                     </tr>
                   ) : (
-                    bankStatementLedger.rows.map((stmt, idx) => (
-                      <tr key={stmt.id} className="hover:bg-slate-50/80 dark:hover:bg-zinc-900/50 transition-colors">
-                        <td className="py-3.5 px-3 text-center text-slate-500 tabular-nums">{idx + 1}</td>
-                        <td className="py-3.5 px-4 text-slate-600 dark:text-zinc-400 whitespace-nowrap tabular-nums">
-                          {stmt.date}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-semibold text-slate-800 dark:text-zinc-200">{stmt.description}</span>
-                          {stmt.matchedLedgerRef && (
-                            <span className="block text-[11px] text-emerald-600 font-medium">
-                              Matched with: {stmt.matchedLedgerRef}
+                    bankStatementLedger.rows.map((stmt, idx) => {
+                      const isReceipt = stmt.deposit > 0;
+                      return (
+                        <tr
+                          key={stmt.id}
+                          className={`divide-x divide-zinc-200/70 dark:divide-zinc-800/70 transition-colors ${
+                            idx % 2 === 1
+                              ? 'bg-zinc-50/40 dark:bg-zinc-900/25'
+                              : 'bg-white dark:bg-zinc-950'
+                          } hover:bg-blue-50/40 dark:hover:bg-blue-950/20`}
+                        >
+                          <td className="py-3 px-2.5 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3 px-3 text-zinc-700 dark:text-zinc-300 whitespace-nowrap tabular-nums">
+                            {stmt.date}
+                          </td>
+                          <td className="py-3 px-3">
+                            <p className="text-zinc-900 dark:text-zinc-100 leading-snug">
+                              <span
+                                className={`inline-block w-5 text-[10px] font-bold uppercase ${
+                                  isReceipt
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                              >
+                                {isReceipt ? 'To' : 'By'}
+                              </span>
+                              <span className="font-medium">{stmt.description}</span>
+                            </p>
+                            {stmt.matchedLedgerRef && (
+                              <span className="block pl-5 text-[10px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
+                                Reconciled Ref: {stmt.matchedLedgerRef}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-2.5 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${
+                                isReceipt
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
+                              }`}
+                            >
+                              {isReceipt ? 'Receipt' : 'Payment'}
                             </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                          {stmt.referenceNo}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-rose-600 tabular-nums whitespace-nowrap">
-                          {stmt.withdrawal > 0 ? formatCurrency(stmt.withdrawal) : '—'}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-emerald-600 tabular-nums whitespace-nowrap">
-                          {stmt.deposit > 0 ? formatCurrency(stmt.deposit) : '—'}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                          {formatCurrency(stmt.closingBal)}
-                        </td>
-                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                          <Badge variant={stmt.isMatched ? 'success' : 'warning'} size="sm">
-                            {stmt.isMatched ? 'Reconciled' : 'Unmatched'}
-                          </Badge>
-                        </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                          {stmt.isMatched ? (
-                            <button
-                              onClick={() => unreconcileBankTransaction(stmt.id)}
-                              className="px-2.5 py-1 text-slate-500 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 rounded-lg font-semibold transition-colors text-[11px]"
-                            >
-                              Unmatch
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => reconcileBankTransaction(stmt.id)}
-                              className="px-2.5 py-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg font-semibold transition-colors text-[11px]"
-                            >
-                              Mark Matched
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="py-3 px-3 font-mono text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                            {stmt.referenceNo}
+                          </td>
+                          <td className="py-3 px-3 text-right font-semibold text-rose-600 dark:text-rose-400 tabular-nums whitespace-nowrap">
+                            {stmt.withdrawal > 0 ? formatCurrency(stmt.withdrawal) : ''}
+                          </td>
+                          <td className="py-3 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                            {stmt.deposit > 0 ? formatCurrency(stmt.deposit) : ''}
+                          </td>
+                          <td className="py-3 px-3 text-right font-bold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
+                            {formatCurrency(stmt.closingBal)}
+                            <span className="ml-1 text-[10px] font-semibold text-zinc-400">
+                              {stmt.closingBal >= 0 ? 'Dr' : 'Cr'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap" data-print-hide="true">
+                            {stmt.isMatched ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  Matched
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => unreconcileBankTransaction(stmt.id)}
+                                  className="px-2 py-0.5 text-[10px] font-medium text-zinc-500 hover:text-rose-600 bg-zinc-100 dark:bg-zinc-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded border border-zinc-200 dark:border-zinc-700 transition-colors"
+                                >
+                                  Undo
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => reconcileBankTransaction(stmt.id)}
+                                className="px-2.5 py-1 text-[10px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded transition-colors"
+                              >
+                                Match
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
-                <tfoot className="bg-blue-50/70 dark:bg-blue-950/30 border-t-2 border-slate-200 dark:border-zinc-700 font-bold text-xs">
-                  <tr>
-                    <td colSpan={4} className="py-3.5 px-4 text-right text-slate-800 dark:text-zinc-200 uppercase text-[11px] tracking-wide">
-                      Closing Balance Totals{bankStatementLedger.isFiltered ? ' (Filtered Period Activity)' : ''}
+                {/* Tally Double-Line Closing Totals Footer */}
+                <tfoot className="border-t-2 border-zinc-400 dark:border-zinc-600 text-xs">
+                  <tr className="bg-zinc-50 dark:bg-zinc-900 divide-x divide-zinc-200 dark:divide-zinc-800 font-semibold">
+                    <td colSpan={5} className="py-2.5 px-3 text-right text-zinc-600 dark:text-zinc-400 uppercase text-[10px] tracking-wider">
+                      Current Period Totals{bankStatementLedger.isFiltered ? ' (Filtered)' : ''}
                     </td>
-                    <td className="py-3.5 px-4 text-right text-rose-700 dark:text-rose-400 tabular-nums whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right text-rose-700 dark:text-rose-400 tabular-nums whitespace-nowrap">
                       {formatCurrency(bankStatementLedger.totalDebit)}
                     </td>
-                    <td className="py-3.5 px-4 text-right text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                    <td className="py-2.5 px-3 text-right text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                       {formatCurrency(bankStatementLedger.totalCredit)}
                     </td>
-                    <td className="py-3.5 px-4 text-right text-blue-700 dark:text-blue-400 tabular-nums whitespace-nowrap">
-                      {formatCurrency(bankStatementLedger.closingBalance)}
+                    <td className="py-2.5 px-3 text-right text-zinc-500 tabular-nums">—</td>
+                    <td className="py-2.5 px-3" data-print-hide="true" />
+                  </tr>
+                  <tr className="bg-blue-50/70 dark:bg-blue-950/30 border-t border-b-2 border-zinc-300 dark:border-zinc-700 divide-x divide-zinc-200 dark:divide-zinc-800 font-bold">
+                    <td colSpan={5} className="py-3 px-3 text-right text-blue-900 dark:text-blue-200 uppercase text-[11px] tracking-wide">
+                      By Closing Balance c/d
                     </td>
-                    <td colSpan={2} className="py-3.5 px-4 text-right text-[11px] text-slate-500 font-medium">
-                      Statement Closing
+                    <td className="py-3 px-3 text-right text-zinc-400 tabular-nums">—</td>
+                    <td className="py-3 px-3 text-right text-zinc-400 tabular-nums">—</td>
+                    <td className="py-3 px-3 text-right text-blue-700 dark:text-blue-300 text-sm tabular-nums whitespace-nowrap">
+                      {formatCurrency(bankStatementLedger.closingBalance)}
+                      <span className="ml-1 text-[10px] font-semibold">Dr</span>
+                    </td>
+                    <td className="py-3 px-3 text-center text-[10px] text-blue-700 dark:text-blue-400 font-medium" data-print-hide="true">
+                      As per Bank
                     </td>
                   </tr>
                 </tfoot>
@@ -2920,33 +3177,71 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
             </div>
           </div>
 
-          {/* Formal Bank Reconciliation Statement (BRS) Audit Box */}
-          <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 shadow-xs">
-            <h3 className="font-bold text-slate-900 text-sm mb-4 flex items-center gap-2">
-              <Scale className="w-4 h-4 text-emerald-600" />
-              Formal Bank Reconciliation Statement (As on 31-10-2026)
-            </h3>
+          {/* Side-by-Side Tally Reconciliation Summary (BRS) */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2 bg-white dark:bg-zinc-950 p-5 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-zinc-200 dark:border-zinc-800">
+                <h3 className="font-semibold text-zinc-900 dark:text-white text-sm flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Bank Reconciliation Summary (BRS)
+                </h3>
+                <span className="text-[11px] text-zinc-500 tabular-nums">
+                  As on {activeBank?.lastReconciledDate || '31-10-2026'}
+                </span>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800">
+                  <span className="text-zinc-700 dark:text-zinc-300">Balance as per Bank Statement</span>
+                  <span className="font-semibold text-zinc-900 dark:text-white tabular-nums">
+                    {formatCurrency(activeBank?.currentStatementBalance || 4892450)}
+                  </span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800 text-emerald-700 dark:text-emerald-400">
+                  <span>Add: Deposits / Cheques pending clearance (in transit)</span>
+                  <span className="font-semibold tabular-nums">+₹1,85,000.00</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800 text-rose-700 dark:text-rose-400">
+                  <span>Less: Cheques issued but not yet presented for payment</span>
+                  <span className="font-semibold tabular-nums">-₹1,31,000.00</span>
+                </div>
+                <div className="flex justify-between items-center py-2.5 px-3.5 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 mt-2">
+                  <span className="font-semibold text-blue-900 dark:text-blue-200">
+                    Adjusted Balance as per Company Books (ERP)
+                  </span>
+                  <span className="text-sm font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                    {formatCurrency(activeBank?.erpBookBalance || 4946450)}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-            <div className="space-y-2 text-xs font-medium">
-              <div className="flex justify-between py-1.5 border-b border-slate-200">
-                <span className="text-slate-700">Balance as per Bank Statement (HDFC Treasury A/c):</span>
-                <span className="font-bold text-slate-900">
-                  {formatCurrency(activeBank?.currentStatementBalance || 4892450)}
+            <div className="bg-white dark:bg-zinc-950 p-5 rounded-lg border border-zinc-200 dark:border-zinc-800 space-y-3 text-xs">
+              <h3 className="font-semibold text-zinc-900 dark:text-white text-sm pb-2.5 border-b border-zinc-200 dark:border-zinc-800">
+                Reconciliation Status
+              </h3>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">Total Entries</span>
+                <span className="font-semibold text-zinc-900 dark:text-white tabular-nums">{bankStatements.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">Reconciled (Matched)</span>
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{matchedBankTransactionsCount}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-500">Unmatched (Pending)</span>
+                <span className="font-semibold text-amber-600 dark:text-amber-400 tabular-nums">{unmatchedBankTransactionsCount}</span>
+              </div>
+              <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 flex justify-between">
+                <span className="text-zinc-500">Timing Difference</span>
+                <span className="font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                  {formatCurrency(activeBank?.unreconciledDifference || 54000)}
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-200 text-emerald-700">
-                <span>Add: Cheques Deposited but pending clearance in transit (MediAssist):</span>
-                <span className="font-bold">+₹1,85,000.00</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-200 text-rose-700">
-                <span>Less: Outstanding Cheques Issued to Vendors not yet presented (B. Braun #409211):</span>
-                <span className="font-bold">-₹1,31,000.00</span>
-              </div>
-              <div className="flex justify-between py-2 text-slate-900 text-sm font-extrabold bg-white p-3 rounded-xl border border-slate-200 mt-2">
-                <span className="text-emerald-700">Adjusted Book Balance (Matches General Ledger):</span>
-                <span className="text-emerald-700">
-                  {formatCurrency(activeBank?.erpBookBalance || 4946450)}
-                </span>
+              <div className="w-full h-2 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden mt-1">
+                <div
+                  className="h-full bg-blue-600 rounded-full transition-all"
+                  style={{ width: `${brsReconciledPercentage}%` }}
+                />
               </div>
             </div>
           </div>
@@ -4858,150 +5153,45 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
         </form>
       </Modal>
 
-      {/* Modal 6: View PO Details */}
+      {/* Modal 6: View PO Details (Shared modern PurchaseOrderDocument UI) */}
       {selectedPoForView && (
         <Modal
           isOpen={!!selectedPoForView}
           onClose={() => setSelectedPoForView(null)}
-          title={`Purchase Order: ${selectedPoForView.poNumber}`}
-          subtitle={`Issued to ${selectedPoForView.vendorName} on ${selectedPoForView.orderDate}`}
-          maxWidth="2xl"
+          title={`Purchase Order ${selectedPoForView.poNumber}`}
+          subtitle={`${selectedPoForView.vendorName} · ${selectedPoForView.department} · Expected ${selectedPoForView.expectedDeliveryDate}`}
+          maxWidth="3xl"
         >
-          <div className="space-y-4 text-xs font-medium">
-            <div id="po-print-content" className="po-print-paper space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-700">Purchase Order</p>
-                  <h2 className="text-base font-bold text-slate-900 mt-0.5">
-                    {hospitalProfile?.hospitalName || 'Easy Care Hospital'}
-                  </h2>
-                  <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                    {hospitalProfile?.address || 'Pharmacy Procurement Department'}
-                  </p>
-                  {hospitalProfile?.gstin && (
-                    <p className="text-[11px] text-slate-500 font-medium">GSTIN: {hospitalProfile.gstin}</p>
-                  )}
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">PO Number</span>
-                  <p className="font-mono font-bold text-slate-900 mt-0.5">{selectedPoForView.poNumber}</p>
-                </div>
-              </div>
+          <div className="space-y-4 text-xs">
+            <PurchaseOrderDocument
+              po={selectedPoForView}
+              hospitalProfile={hospitalProfile}
+              contentId="po-print-content"
+            />
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Department</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.department}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Order Date</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.orderDate}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Delivery Date</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.expectedDeliveryDate}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Payment Terms</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.paymentTerms}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Status</span>
-                  <p>
-                    <Badge variant="success">{selectedPoForView.status}</Badge>
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Created By</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.createdBy}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Approved By</span>
-                  <p className="font-bold text-slate-800">{selectedPoForView.approvedBy || '—'}</p>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Vendor GSTIN</span>
-                  <p className="font-mono font-bold text-slate-800">{selectedPoForView.vendorGstin || '—'}</p>
-                </div>
-              </div>
-
-              <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                <table className="po-print-table w-full text-left text-xs">
-                  <thead className="bg-slate-100 font-bold text-slate-700">
-                    <tr>
-                      <th className="py-2 px-3">Item</th>
-                      <th className="py-2 px-3 text-center">Qty</th>
-                      <th className="py-2 px-3 text-right">Unit Rate</th>
-                      <th className="py-2 px-3 text-right">GST</th>
-                      <th className="py-2 px-3 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {selectedPoForView.items.map((i) => (
-                      <tr key={i.id}>
-                        <td className="py-2 px-3 font-semibold text-slate-800">{i.itemName}</td>
-                        <td className="py-2 px-3 text-center">
-                          {i.quantity} {i.unit}
-                        </td>
-                        <td className="py-2 px-3 text-right">{formatCurrency(i.unitPrice)}</td>
-                        <td className="py-2 px-3 text-right">
-                          {formatCurrency(i.taxAmount)}
-                          <span className="block text-[10px] text-slate-400 font-semibold">{i.taxRatePercent}%</span>
-                        </td>
-                        <td className="py-2 px-3 text-right font-bold text-slate-900">
-                          {formatCurrency(i.totalPrice)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {selectedPoForView.notes && (
-                <p className="text-[11px] text-slate-600">
-                  <span className="font-bold text-slate-700">Notes: </span>
-                  {selectedPoForView.notes}
-                </p>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+              {isAdmin && selectedPoForView.status === 'pending_approval' && (
+                <button
+                  type="button"
+                  onClick={() => handleApproveFinancePo(selectedPoForView)}
+                  className="px-4 py-2 bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 text-white rounded-md font-medium inline-flex items-center gap-1.5 transition-opacity"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Approve PO
+                </button>
               )}
-
-              <div className="flex justify-end">
-                <div className="w-full sm:w-80 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-semibold">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Subtotal (Taxable Value)</span>
-                    <span className="text-slate-900 tabular-nums">{formatCurrency(selectedPoForView.subtotal)}</span>
-                  </div>
-                  {selectedPoForView.discountTotal > 0 && (
-                    <div className="flex justify-between text-emerald-700">
-                      <span>Discount</span>
-                      <span className="tabular-nums">-{formatCurrency(selectedPoForView.discountTotal)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-slate-600">
-                    <span>Total GST</span>
-                    <span className="text-slate-900 tabular-nums">{formatCurrency(selectedPoForView.taxTotal)}</span>
-                  </div>
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between font-bold">
-                    <span className="text-emerald-900 uppercase tracking-wide">Total Net Amount</span>
-                    <span className="text-emerald-700 tabular-nums text-sm">
-                      {formatCurrency(selectedPoForView.grandTotal)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => printDocumentContent('po-print-content', 'po-print-sheet', 'printing-po')}
-                className="px-4 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-bold inline-flex items-center gap-1.5"
+                className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 rounded-md font-medium inline-flex items-center gap-1.5 transition-colors"
               >
-                <Printer className="w-3.5 h-3.5" />
+                <Printer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 Print PO
               </button>
               <button
+                type="button"
                 onClick={() => setSelectedPoForView(null)}
-                className="px-4 py-1.5 bg-slate-800 text-white rounded-xl font-bold"
+                className="px-4 py-2 bg-zinc-900 dark:bg-zinc-100 hover:opacity-90 text-white dark:text-zinc-900 rounded-md font-medium transition-opacity"
               >
                 Close
               </button>
@@ -5010,76 +5200,234 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
         </Modal>
       )}
 
-      {/* Modal 7: View GRN Details */}
+      {/* Modal 7: View GRN Details (Modern print-ready UI) */}
       {selectedGrnForView && (
         <Modal
           isOpen={!!selectedGrnForView}
           onClose={() => setSelectedGrnForView(null)}
-          title={`GRN Inspection: ${selectedGrnForView.grnNumber}`}
-          subtitle={`Supplier: ${selectedGrnForView.vendorName} &bull; Challan: ${selectedGrnForView.invoiceOrChallanNo}`}
-          maxWidth="2xl"
+          title={`GRN Details · ${selectedGrnForView.grnNumber}`}
+          subtitle={`${selectedGrnForView.vendorName}${selectedGrnForView.poNumber ? ` · PO: ${selectedGrnForView.poNumber}` : ''} · Challan: ${selectedGrnForView.invoiceOrChallanNo}`}
+          maxWidth="3xl"
         >
-          <div className="space-y-4 text-xs font-medium">
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-3 gap-3">
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">Received By</span>
-                <p className="font-bold text-slate-800">{selectedGrnForView.receivedBy}</p>
+          <div className="space-y-4 text-xs">
+            <div id="grn-print-content" className="po-print-paper space-y-4">
+              {/* Document Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">
+                    Goods Receipt Note (GRN)
+                  </p>
+                  <h2 className="text-base font-semibold text-zinc-900 dark:text-white mt-0.5">
+                    {hospitalProfile?.hospitalName || 'Easy Care Hospital'}
+                  </h2>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {hospitalProfile?.address || 'Central Receiving & Quality Inspection Desk'}
+                  </p>
+                  {hospitalProfile?.gstin && (
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      GSTIN: {hospitalProfile.gstin}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    GRN Number
+                  </span>
+                  <p className="font-mono font-semibold text-zinc-900 dark:text-white mt-0.5">
+                    {selectedGrnForView.grnNumber}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">QC Inspected By</span>
-                <p className="font-bold text-slate-800">{selectedGrnForView.inspectedBy}</p>
+
+              {/* Metadata Grid */}
+              <div className="bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-4">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Supplier</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedGrnForView.vendorName}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Challan / Invoice</span>
+                  <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">
+                    {selectedGrnForView.invoiceOrChallanNo}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">PO Reference</span>
+                  <p className="font-mono font-medium text-zinc-900 dark:text-white mt-0.5">
+                    {selectedGrnForView.poNumber || 'Direct Receipt'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Receipt Date</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5 tabular-nums">
+                    {selectedGrnForView.receiptDate}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Received By</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedGrnForView.receivedBy}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">QC Inspected By</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">{selectedGrnForView.inspectedBy}</p>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">QC Status</span>
+                  <div className="mt-0.5">
+                    <Badge
+                      variant={
+                        selectedGrnForView.qcStatus === 'passed'
+                          ? 'success'
+                          : selectedGrnForView.qcStatus === 'partial_pass'
+                          ? 'warning'
+                          : 'danger'
+                      }
+                      size="sm"
+                    >
+                      {selectedGrnForView.qcStatus === 'passed'
+                        ? 'QC Passed'
+                        : selectedGrnForView.qcStatus === 'partial_pass'
+                        ? 'Partial Pass'
+                        : 'QC Rejected'}
+                    </Badge>
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Stock Updated</span>
+                  <p className="font-medium text-zinc-900 dark:text-white mt-0.5">
+                    {selectedGrnForView.stockUpdated ? 'Yes — Inwarded' : 'Pending'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-semibold">QC Result</span>
-                <p>
-                  <Badge variant={selectedGrnForView.qcStatus === 'passed' ? 'success' : 'warning'}>
-                    {selectedGrnForView.qcStatus}
-                  </Badge>
-                </p>
+
+              {/* Received Items Table */}
+              <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-x-auto">
+                <table className="po-print-table w-full text-left text-xs min-w-[640px]">
+                  <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+                    <tr>
+                      <th className="py-2.5 px-3 w-12 text-center">S.No</th>
+                      <th className="py-2.5 px-3">Item &amp; Batch / Expiry</th>
+                      <th className="py-2.5 px-3 text-center">Ordered</th>
+                      <th className="py-2.5 px-3 text-center">Received</th>
+                      <th className="py-2.5 px-3 text-center">Accepted</th>
+                      <th className="py-2.5 px-3 text-center">Rejected</th>
+                      <th className="py-2.5 px-3 text-right">Accepted Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {selectedGrnForView.items.map((i, idx) => (
+                      <tr key={i.id}>
+                        <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-zinc-900 dark:text-white">{i.itemName}</div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            Batch: {i.batchNumber || '—'} · Exp: {i.expiryDate || '—'}
+                          </div>
+                          {i.rejectionReason && i.rejectedQty > 0 && (
+                            <div className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5">
+                              Reason: {i.rejectionReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center tabular-nums text-zinc-600 dark:text-zinc-400">
+                          {i.orderedQty || 0}
+                        </td>
+                        <td className="py-2.5 px-3 text-center tabular-nums font-medium text-blue-700 dark:text-blue-400">
+                          {i.receivedQty}
+                        </td>
+                        <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                          {i.acceptedQty}
+                        </td>
+                        <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-rose-600 dark:text-rose-400">
+                          {i.rejectedQty}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
+                          {formatCurrency(i.acceptedAmount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {selectedGrnForView.hasDebitNoteGenerated && (
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <CornerDownLeft className="w-3.5 h-3.5" />
+                    Rejected / quarantined goods covered under Debit Note:
+                  </span>
+                  <span className="font-mono font-bold">{selectedGrnForView.debitNoteNumber}</span>
+                </div>
+              )}
+
+              {selectedGrnForView.supplierInvoicePhoto && (
+                <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 flex items-center gap-3">
+                  <img
+                    src={selectedGrnForView.supplierInvoicePhoto}
+                    alt="Supplier invoice"
+                    className="w-16 h-16 object-cover rounded-md border border-zinc-200 dark:border-zinc-700"
+                  />
+                  <div>
+                    <p className="font-medium text-zinc-900 dark:text-white">Uploaded Supplier Invoice</p>
+                    <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Ref: {selectedGrnForView.invoiceOrChallanNo}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Totals Summary */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 max-w-md">
+                  {selectedGrnForView.notes && (
+                    <p>
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">Notes: </span>
+                      {selectedGrnForView.notes}
+                    </p>
+                  )}
+                  {selectedGrnForView.purchaseBillNumber && (
+                    <p className="mt-1">
+                      <span className="font-medium text-zinc-700 dark:text-zinc-300">Linked Bill: </span>
+                      <span className="font-mono text-blue-700 dark:text-blue-400">
+                        {selectedGrnForView.purchaseBillNumber}
+                      </span>
+                    </p>
+                  )}
+                </div>
+                <div className="w-full sm:w-80 space-y-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 p-4">
+                  {selectedGrnForView.totalRejectedAmount > 0 && (
+                    <div className="flex justify-between text-rose-600 dark:text-rose-400">
+                      <span>Rejected Value</span>
+                      <span className="font-medium tabular-nums">
+                        {formatCurrency(selectedGrnForView.totalRejectedAmount)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="p-3 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 flex items-center justify-between">
+                    <span className="font-medium text-blue-900 dark:text-blue-200 uppercase tracking-wide">
+                      Total Accepted Value
+                    </span>
+                    <span className="text-base font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                      {formatCurrency(selectedGrnForView.totalAcceptedAmount)}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <table className="w-full text-left text-xs border border-slate-200 rounded-xl overflow-hidden">
-              <thead className="bg-slate-100 font-bold text-slate-700">
-                <tr>
-                  <th className="py-2 px-3">Item & Batch</th>
-                  <th className="py-2 px-3 text-center">Recv</th>
-                  <th className="py-2 px-3 text-center">Acc</th>
-                  <th className="py-2 px-3 text-center">Rej</th>
-                  <th className="py-2 px-3 text-right">Accepted Value</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {selectedGrnForView.items.map((i) => (
-                  <tr key={i.id}>
-                    <td className="py-2 px-3">
-                      <div className="font-semibold text-slate-800">{i.itemName}</div>
-                      <div className="text-[10px] text-slate-500">
-                        Batch: {i.batchNumber} | Exp: {i.expiryDate}
-                      </div>
-                    </td>
-                    <td className="py-2 px-3 text-center">{i.receivedQty}</td>
-                    <td className="py-2 px-3 text-center font-bold text-emerald-700">{i.acceptedQty}</td>
-                    <td className="py-2 px-3 text-center font-bold text-rose-600">{i.rejectedQty}</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-900">
-                      {formatCurrency(i.acceptedAmount)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {selectedGrnForView.hasDebitNoteGenerated && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-between">
-                <span>Quarantined goods covered under Debit Note:</span>
-                <span className="font-bold">{selectedGrnForView.debitNoteNumber}</span>
-              </div>
-            )}
-
-            <div className="flex justify-end pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
               <button
+                type="button"
+                onClick={() => printDocumentContent('grn-print-content', 'po-print-sheet', 'printing-po')}
+                className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 rounded-md font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                Print GRN
+              </button>
+              <button
+                type="button"
                 onClick={() => setSelectedGrnForView(null)}
-                className="px-4 py-1.5 bg-slate-800 text-white rounded-xl font-bold"
+                className="px-4 py-2 bg-zinc-900 dark:bg-zinc-100 hover:opacity-90 text-white dark:text-zinc-900 rounded-md font-medium transition-opacity"
               >
                 Close
               </button>

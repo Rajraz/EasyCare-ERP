@@ -19,14 +19,14 @@ export interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
-  super_admin: ['dashboard', 'patients', 'opd_tokens', 'wards', 'hrm', 'doctor', 'pharmacy', 'laboratory', 'billing', 'finance', 'operations', 'masters'],
+  super_admin: ['dashboard', 'patients', 'opd_tokens', 'wards', 'hrm', 'doctor', 'pharmacy', 'laboratory', 'billing', 'finance', 'reports', 'operations', 'masters'],
   doctor: ['dashboard', 'patients', 'opd_tokens', 'wards', 'doctor', 'laboratory', 'pharmacy', 'masters'],
   nurse: ['dashboard', 'patients', 'opd_tokens', 'wards', 'doctor', 'laboratory'],
   hr_manager: ['dashboard', 'hrm', 'masters'],
   receptionist: ['dashboard', 'patients', 'opd_tokens', 'wards', 'billing'],
-  pharmacist: ['dashboard', 'pharmacy', 'billing', 'masters'],
+  pharmacist: ['dashboard', 'pharmacy', 'billing', 'reports', 'masters'],
   lab_technician: ['dashboard', 'laboratory', 'masters'],
-  accountant: ['dashboard', 'billing', 'finance', 'hrm', 'masters'],
+  accountant: ['dashboard', 'billing', 'finance', 'reports', 'hrm', 'masters'],
 };
 
 const AUTH_STORAGE_KEY = 'hosperp_auth_session_user_id';

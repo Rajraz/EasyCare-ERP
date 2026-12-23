@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   UserCheck2,
   Users,
@@ -16,6 +16,9 @@ import {
   MapPin,
   ShieldCheck,
   AlertCircle,
+  AlertTriangle,
+  CalendarDays,
+  Download,
   Check,
   Edit3,
 } from 'lucide-react';
@@ -24,9 +27,40 @@ import { Staff, LeaveRequest, StaffPermission, PayrollRecord, UserRole, Permissi
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { DatePicker } from '../common/DatePicker';
+import { StatCard } from '../common/StatCard';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { formatCurrency, formatDate } from '../../lib/utils';
+import { printDocumentContent } from '../../lib/print';
 
-export const HrmView: React.FC = () => {
+export type HrmSection = 'staff' | 'attendance' | 'late' | 'monthly' | 'leave_permission' | 'payroll';
+
+interface HrmViewProps {
+  initialSection?: HrmSection;
+  standalone?: boolean;
+}
+
+const parseDateToIso = (raw?: string): string => {
+  const s = (raw || '').trim().split(' ')[0];
+  const parts = s.split('-');
+  if (parts.length !== 3) return '';
+  if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+  if (parts[2].length === 4) return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+  return '';
+};
+
+const parseTimeToMinutes = (raw?: string | null): number | null => {
+  if (!raw) return null;
+  const match = raw.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  if (!match) return null;
+  let hh = Number(match[1]);
+  const mm = Number(match[2]);
+  const ap = match[3]?.toUpperCase();
+  if (ap === 'PM' && hh < 12) hh += 12;
+  if (ap === 'AM' && hh === 12) hh = 0;
+  return hh * 60 + mm;
+};
+
+export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', standalone = false }) => {
   const {
     staff,
     addStaff,
@@ -45,8 +79,83 @@ export const HrmView: React.FC = () => {
     departments,
   } = useHospital();
 
-  const [activeTab, setActiveTab] = useState<'staff' | 'attendance' | 'leaves' | 'permissions' | 'payroll'>('staff');
+  const [activeTab, setActiveTab] = useState<'staff' | 'attendance' | 'late' | 'monthly' | 'leaves' | 'permissions' | 'payroll'>(
+    initialSection === 'leave_permission' ? 'leaves' : initialSection
+  );
+  const [leavePermSubTab, setLeavePermSubTab] = useState<'leaves' | 'permissions'>('leaves');
+  const [deptFilter, setDeptFilter] = useState('all');
+  const [lateDateFilter, setLateDateFilter] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const firstIso = parseDateToIso(attendance[0]?.date);
+    return firstIso ? firstIso.slice(0, 7) : new Date().toISOString().slice(0, 7);
+  });
+
+  // Payroll Month & Year filters
+  const [payrollMonth, setPayrollMonth] = useState<string>(() => {
+    const firstParts = (payroll[0]?.monthYear || '').trim().split(/\s+/);
+    return firstParts[0] || 'October';
+  });
+  const [payrollYear, setPayrollYear] = useState<string>(() => {
+    const firstParts = (payroll[0]?.monthYear || '').trim().split(/\s+/);
+    return firstParts[1] || '2026';
+  });
+  const [payrollStatusFilter, setPayrollStatusFilter] = useState<'all' | 'paid' | 'unpaid' | 'processing'>('all');
+
+  const PAYROLL_MONTHS = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  const payrollYearOptions = useMemo(() => {
+    const yrs = new Set<string>(['2024', '2025', '2026', '2027']);
+    payroll.forEach((p) => {
+      const parts = (p.monthYear || '').trim().split(/\s+/);
+      if (parts[1]) yrs.add(parts[1]);
+    });
+    return Array.from(yrs).sort();
+  }, [payroll]);
+
+  const availablePayrollCycles = useMemo(() => {
+    return Array.from(new Set(payroll.map((p) => (p.monthYear || '').trim()).filter(Boolean)));
+  }, [payroll]);
+
+  useEffect(() => {
+    if (initialSection === 'leave_permission') {
+      setActiveTab(leavePermSubTab);
+    } else {
+      setActiveTab(initialSection);
+    }
+  }, [initialSection, leavePermSubTab]);
   const [searchTerm, setSearchTerm] = useState('');
+
+  const filteredPayroll = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return payroll.filter((pay) => {
+      const parts = (pay.monthYear || '').trim().split(/\s+/);
+      const recMonth = (parts[0] || '').toLowerCase();
+      const recYear = parts[1] || '';
+      const matchMonth = payrollMonth === 'all' || recMonth === payrollMonth.toLowerCase();
+      const matchYear = payrollYear === 'all' || recYear === payrollYear;
+      const matchStatus = payrollStatusFilter === 'all' || pay.status === payrollStatusFilter;
+      const matchQuery =
+        !q ||
+        (pay.staffName || '').toLowerCase().includes(q) ||
+        (pay.employeeId || '').toLowerCase().includes(q) ||
+        (pay.designation || '').toLowerCase().includes(q) ||
+        (pay.department || '').toLowerCase().includes(q);
+      return matchMonth && matchYear && matchStatus && matchQuery;
+    });
+  }, [payroll, payrollMonth, payrollYear, payrollStatusFilter, searchTerm]);
   const [isAddStaffModalOpen, setIsAddStaffModalOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
@@ -192,50 +301,286 @@ export const HrmView: React.FC = () => {
       s.designation.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const deptOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...staff.map((s) => s.departmentName || '').filter(Boolean),
+          ...attendance.map((a) => a.department || '').filter(Boolean),
+        ])
+      ).sort(),
+    [staff, attendance]
+  );
+
+  const dailyLateRecords = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return attendance
+      .map((rec) => {
+        const member = staff.find((s) => s.id === rec.staffId);
+        const shiftStartRaw = member?.shiftTiming?.split('-')[0]?.trim() || '08:00 AM';
+        const shiftMin = parseTimeToMinutes(shiftStartRaw);
+        const inMin = parseTimeToMinutes(rec.clockIn);
+        const lateByMins = shiftMin !== null && inMin !== null && inMin > shiftMin ? inMin - shiftMin : 0;
+        const isLate = rec.status === 'late' || lateByMins > 0;
+        return { ...rec, shiftStartRaw, lateByMins, isLate };
+      })
+      .filter((r) => {
+        if (!r.isLate) return false;
+        if (deptFilter !== 'all' && r.department !== deptFilter) return false;
+        if (lateDateFilter && parseDateToIso(r.date) !== lateDateFilter) return false;
+        if (
+          q &&
+          !(r.staffName || '').toLowerCase().includes(q) &&
+          !(r.employeeId || '').toLowerCase().includes(q) &&
+          !(r.department || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      });
+  }, [attendance, staff, deptFilter, lateDateFilter, searchTerm]);
+
+  const monthlySummaryRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return staff
+      .filter((s) => {
+        const dName = s.departmentName || 'General';
+        if (deptFilter !== 'all' && dName !== deptFilter) return false;
+        if (
+          q &&
+          !`${s.firstName} ${s.lastName}`.toLowerCase().includes(q) &&
+          !(s.employeeId || '').toLowerCase().includes(q) &&
+          !dName.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((s) => {
+        const records = attendance.filter((a) => {
+          if (a.staffId !== s.id) return false;
+          if (!selectedMonth) return true;
+          return parseDateToIso(a.date).startsWith(selectedMonth);
+        });
+        const present = records.filter((r) => r.status === 'present').length;
+        const late = records.filter((r) => r.status === 'late').length;
+        const halfDay = records.filter((r) => r.status === 'half_day').length;
+        const onLeave = records.filter((r) => r.status === 'on_leave').length;
+        const absent = records.filter((r) => r.status === 'absent').length;
+        const hours = records.reduce((sum, r) => sum + (r.hoursWorked || 0), 0);
+        const overtime = records.reduce((sum, r) => sum + (r.overtimeHours || 0), 0);
+        const trackedDays = present + late + halfDay + onLeave + absent;
+        const attendancePct =
+          trackedDays > 0 ? Math.round(((present + late + halfDay * 0.5) / trackedDays) * 100) : 0;
+        return {
+          staff: s,
+          present,
+          late,
+          halfDay,
+          onLeave,
+          absent,
+          trackedDays,
+          hours,
+          overtime,
+          attendancePct,
+        };
+      });
+  }, [staff, attendance, selectedMonth, deptFilter, searchTerm]);
+
+  const handleExportMonthlyCsv = () => {
+    const header = [
+      'S.No',
+      'Employee ID',
+      'Staff Name',
+      'Department',
+      'Present',
+      'Late',
+      'Half Day',
+      'On Leave',
+      'Absent',
+      'Total Hours',
+      'Overtime',
+      'Attendance %',
+    ];
+    const rows = monthlySummaryRows.map((r, idx) => [
+      idx + 1,
+      r.staff.employeeId,
+      `${r.staff.firstName} ${r.staff.lastName}`,
+      r.staff.departmentName || 'General',
+      r.present,
+      r.late,
+      r.halfDay,
+      r.onLeave,
+      r.absent,
+      r.hours.toFixed(1),
+      r.overtime.toFixed(1),
+      `${r.attendancePct}%`,
+    ]);
+    const csv = [header.join(','), ...rows.map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `monthly-attendance-${selectedMonth || 'all'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const sectionHeaderMeta: Record<HrmSection, { title: string; subtitle: string; Icon: React.ComponentType<{ className?: string }> }> = {
+    staff: {
+      title: 'Staff Master & Licensing',
+      subtitle: 'Manage staff directory, designations, shift schedules, and biometric premises privileges.',
+      Icon: Users,
+    },
+    attendance: {
+      title: 'Daily Attendance',
+      subtitle: 'Live shift clock-in/out logs, biometric verification, and premises punch simulator.',
+      Icon: Clock,
+    },
+    late: {
+      title: 'Daily Late Arrivals',
+      subtitle: 'Monitor late clock-ins compared against assigned shift start times.',
+      Icon: AlertTriangle,
+    },
+    monthly: {
+      title: 'Monthly Attendance',
+      subtitle: 'Month-wise employee attendance summary with present, late, leave, absent, hours, and overtime.',
+      Icon: CalendarDays,
+    },
+    leave_permission: {
+      title: 'Leave & Permission',
+      subtitle: 'Approve employee leave requests and issue mid-day duty permissions / gate passes.',
+      Icon: Calendar,
+    },
+    payroll: {
+      title: 'Payroll Management',
+      subtitle: 'Monthly hospital compensation cycle, salary disbursement, and printable payslips.',
+      Icon: IndianRupee,
+    },
+  };
+
+  const ActiveHeaderIcon = sectionHeaderMeta[initialSection].Icon;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 font-sans">
       {/* Module Title Bar */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-zinc-950 px-5 py-4 rounded-lg border border-zinc-200 dark:border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-            <UserCheck2 className="w-5 h-5 text-sky-600" />
-            Human Resources Management (HRM) & Staff Operations
+          <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+            <ActiveHeaderIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            {sectionHeaderMeta[initialSection].title}
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage clinical credentials, biometric shift attendance, duty permissions (gate pass), leaves, and Indian payroll.
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+            {sectionHeaderMeta[initialSection].subtitle}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setIsPermissionModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs"
-          >
-            <KeyRound className="w-4 h-4 text-amber-600" />
-            Apply Permission / Gate Pass
-          </button>
-          <button
-            onClick={() => setIsLeaveModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-colors flex items-center gap-1.5"
-          >
-            <Calendar className="w-4 h-4" />
-            Apply Leave
-          </button>
-          <button
-            onClick={() => setIsAddStaffModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs transition-colors shadow-sm flex items-center gap-1.5"
-          >
-            <PlusCircle className="w-4 h-4" />
-            Add Staff Member
-          </button>
+          {(initialSection === 'leave_permission' || !standalone) && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsPermissionModalOpen(true)}
+                className="px-3.5 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-medium text-xs transition-colors inline-flex items-center gap-1.5"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                Apply Permission
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLeaveModalOpen(true)}
+                className="px-3.5 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs transition-opacity inline-flex items-center gap-1.5"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Apply Leave
+              </button>
+            </>
+          )}
+          {(initialSection === 'staff' || !standalone) && (
+            <button
+              type="button"
+              onClick={() => setIsAddStaffModalOpen(true)}
+              className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs sm:text-sm transition-opacity inline-flex items-center gap-1.5"
+            >
+              <PlusCircle className="w-4 h-4" />
+              Add Staff Member
+            </button>
+          )}
+          {initialSection === 'monthly' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportMonthlyCsv}
+                className="px-3.5 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-medium text-xs inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => printDocumentContent('hrm-monthly-print', 'po-print-sheet', 'printing-po')}
+                className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* HRM Navigation Tabs */}
+      {/* Combined Leave & Permission Segmented Switch */}
+      {initialSection === 'leave_permission' && (
+        <div className="bg-white dark:bg-zinc-950 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 inline-flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setLeavePermSubTab('leaves')}
+            className={`px-4 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+              leavePermSubTab === 'leaves'
+                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900'
+                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            Leave Applications
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 tabular-nums">
+              {leaves.filter((l) => l.status === 'pending').length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeavePermSubTab('permissions')}
+            className={`px-4 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+              leavePermSubTab === 'permissions'
+                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900'
+                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            Permissions &amp; Gate Pass
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 tabular-nums">
+              {permissions.filter((p) => p.status === 'pending').length}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* HRM Navigation Tabs (shown only when not standalone submenu mode) */}
+      {!standalone && (
       <div className="flex border-b border-slate-200 bg-white px-4 rounded-xl shadow-xs overflow-x-auto">
         {[
           { id: 'staff', label: 'Staff Roster & Licensing', icon: Users, count: staff.length },
-          { id: 'attendance', label: 'Shift Attendance & Biometrics', icon: Clock, count: attendance.length },
+          { id: 'attendance', label: 'Daily Attendance', icon: Clock, count: attendance.length },
+          {
+            id: 'late',
+            label: 'Daily Late',
+            icon: AlertTriangle,
+            count: dailyLateRecords.length,
+            badgeColor: 'amber',
+          },
+          { id: 'monthly', label: 'Monthly Attendance', icon: CalendarDays },
           {
             id: 'leaves',
             label: 'Leave Applications',
@@ -284,6 +629,252 @@ export const HrmView: React.FC = () => {
           );
         })}
       </div>
+      )}
+
+      {/* Daily Late Arrivals Tab */}
+      {activeTab === 'late' && (() => {
+        const affectedDepts = new Set(dailyLateRecords.map((r) => r.department)).size;
+        const onTimeRate = attendance.length
+          ? Math.round(((attendance.length - attendance.filter((a) => a.status === 'late').length) / attendance.length) * 100)
+          : 100;
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title="Late Arrivals" value={dailyLateRecords.length} subtitle="Filtered late records" icon={AlertTriangle} color="amber" />
+              <StatCard title="Total Staff" value={staff.length} subtitle="Active employees" icon={Users} color="blue" />
+              <StatCard title="Depts Affected" value={affectedDepts} subtitle="With late punches" icon={Building2} color="rose" />
+              <StatCard title="On-Time Rate" value={`${onTimeRate}%`} subtitle="Across logged punches" icon={CheckCircle} color="emerald" />
+            </div>
+
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search employee name, ID or dept..."
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <SearchableSelect
+                value={deptFilter}
+                onChange={setDeptFilter}
+                placeholder="All Departments"
+                searchPlaceholder="Search department..."
+                buttonClassName="py-2 px-3 text-xs"
+                options={[
+                  { value: 'all', label: 'All Departments' },
+                  ...deptOptions.map((d) => ({ value: d, label: d })),
+                ]}
+              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  value={lateDateFilter}
+                  onChange={(e) => setLateDateFilter(e.target.value)}
+                  aria-label="Filter late date"
+                  className="flex-1 min-w-0 px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+                {(lateDateFilter || deptFilter !== 'all' || searchTerm) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLateDateFilter('');
+                      setDeptFilter('all');
+                      setSearchTerm('');
+                    }}
+                    className="px-3 py-2 text-xs rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="w-full text-left text-xs min-w-[880px]">
+                  <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                    <tr>
+                      <th className="py-3 px-3 w-12 text-center">S.No</th>
+                      <th className="py-3 px-4">Employee</th>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-3">Date</th>
+                      <th className="py-3 px-3">Shift Start</th>
+                      <th className="py-3 px-3">Clock In</th>
+                      <th className="py-3 px-3 text-center">Late By</th>
+                      <th className="py-3 px-4">Location / Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {dailyLateRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-12 px-4 text-center text-zinc-500">
+                          No late arrivals found for the selected filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      dailyLateRecords.map((rec, idx) => (
+                        <tr key={rec.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                          <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3 px-4">
+                            <p className="font-medium text-zinc-900 dark:text-white">{rec.staffName}</p>
+                            <p className="text-[10px] font-mono text-zinc-500">{rec.employeeId}</p>
+                          </td>
+                          <td className="py-3 px-4 text-zinc-700 dark:text-zinc-300">{rec.department}</td>
+                          <td className="py-3 px-3 whitespace-nowrap tabular-nums text-zinc-600 dark:text-zinc-400">{rec.date}</td>
+                          <td className="py-3 px-3 whitespace-nowrap tabular-nums text-zinc-600 dark:text-zinc-400">{rec.shiftStartRaw}</td>
+                          <td className="py-3 px-3 whitespace-nowrap tabular-nums font-semibold text-amber-700 dark:text-amber-400">{rec.clockIn || '—'}</td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <Badge variant="warning" size="sm">
+                              {rec.lateByMins > 0 ? `+${rec.lateByMins} min` : 'Late'}
+                            </Badge>
+                          </td>
+                          <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">
+                            <div>{rec.punchLocationName || (rec.punchLocationMode === 'outside' ? 'Outside Premises' : 'Hospital Biometric')}</div>
+                            {rec.punchRemarks && <div className="text-[10px] text-zinc-500">{rec.punchRemarks}</div>}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Monthly Attendance Tab */}
+      {activeTab === 'monthly' && (() => {
+        const totals = monthlySummaryRows.reduce(
+          (acc, r) => {
+            acc.present += r.present;
+            acc.late += r.late;
+            acc.leaveAbsent += r.onLeave + r.absent;
+            acc.hours += r.hours;
+            return acc;
+          },
+          { present: 0, late: 0, leaveAbsent: 0, hours: 0 }
+        );
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title="Employees Shown" value={monthlySummaryRows.length} subtitle={`Cycle: ${selectedMonth || 'All'}`} icon={Users} color="blue" />
+              <StatCard title="Present Days" value={totals.present} subtitle="On-time punches" icon={CheckCircle} color="emerald" />
+              <StatCard title="Late Days" value={totals.late} subtitle="Late arrivals recorded" icon={AlertTriangle} color="amber" />
+              <StatCard title="Leave / Absent" value={totals.leaveAbsent} subtitle={`${totals.hours.toFixed(1)} total hours`} icon={Calendar} color="rose" />
+            </div>
+
+            <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search employee name, ID or dept..."
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <SearchableSelect
+                value={deptFilter}
+                onChange={setDeptFilter}
+                placeholder="All Departments"
+                searchPlaceholder="Search department..."
+                buttonClassName="py-2 px-3 text-xs"
+                options={[
+                  { value: 'all', label: 'All Departments' },
+                  ...deptOptions.map((d) => ({ value: d, label: d })),
+                ]}
+              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="month"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  aria-label="Select month"
+                  className="flex-1 min-w-0 px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+                {selectedMonth && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonth('')}
+                    className="px-3 py-2 text-xs rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    All
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              id="hrm-monthly-print"
+              className="po-print-paper bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden"
+            >
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="po-print-table w-full text-left text-xs min-w-[960px]">
+                  <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                    <tr>
+                      <th className="py-3 px-3 w-12 text-center">S.No</th>
+                      <th className="py-3 px-4">Employee</th>
+                      <th className="py-3 px-4">Department</th>
+                      <th className="py-3 px-3 text-center">Present</th>
+                      <th className="py-3 px-3 text-center">Late</th>
+                      <th className="py-3 px-3 text-center">Half Day</th>
+                      <th className="py-3 px-3 text-center">On Leave</th>
+                      <th className="py-3 px-3 text-center">Absent</th>
+                      <th className="py-3 px-3 text-right">Hours</th>
+                      <th className="py-3 px-3 text-right">OT</th>
+                      <th className="py-3 px-4 text-center">Attendance %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {monthlySummaryRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={11} className="py-12 px-4 text-center text-zinc-500">No data found</td>
+                      </tr>
+                    ) : (
+                      monthlySummaryRows.map((row, idx) => (
+                        <tr key={row.staff.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                          <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3 px-4">
+                            <p className="font-medium text-zinc-900 dark:text-white">
+                              {row.staff.firstName} {row.staff.lastName}
+                            </p>
+                            <p className="text-[10px] font-mono text-zinc-500">{row.staff.employeeId}</p>
+                          </td>
+                          <td className="py-3 px-4 text-zinc-700 dark:text-zinc-300">{row.staff.departmentName || 'General'}</td>
+                          <td className="py-3 px-3 text-center font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{row.present}</td>
+                          <td className="py-3 px-3 text-center font-semibold text-amber-600 dark:text-amber-400 tabular-nums">{row.late}</td>
+                          <td className="py-3 px-3 text-center tabular-nums text-zinc-600 dark:text-zinc-400">{row.halfDay}</td>
+                          <td className="py-3 px-3 text-center tabular-nums text-blue-700 dark:text-blue-400">{row.onLeave}</td>
+                          <td className="py-3 px-3 text-center font-semibold text-rose-600 dark:text-rose-400 tabular-nums">{row.absent}</td>
+                          <td className="py-3 px-3 text-right tabular-nums text-zinc-800 dark:text-zinc-200">{row.hours.toFixed(1)}h</td>
+                          <td className="py-3 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-400">{row.overtime.toFixed(1)}h</td>
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            {row.trackedDays === 0 ? (
+                              <span className="text-zinc-400">—</span>
+                            ) : (
+                              <Badge
+                                variant={row.attendancePct >= 90 ? 'success' : row.attendancePct >= 75 ? 'warning' : 'danger'}
+                                size="sm"
+                              >
+                                {row.attendancePct}%
+                              </Badge>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Tab 1: Staff Directory */}
       {activeTab === 'staff' && (
@@ -822,78 +1413,250 @@ export const HrmView: React.FC = () => {
       )}
 
       {/* Tab 5: Payroll & Payslips */}
-      {activeTab === 'payroll' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="font-bold text-slate-800 text-sm">Monthly Compensation & Indian Hospital Payroll</h3>
-              <p className="text-xs text-slate-500">Cycle: October 2026 Disbursement • Indian Rupee (₹)</p>
+      {activeTab === 'payroll' && (() => {
+        const cycleLabel =
+          payrollMonth === 'all' && payrollYear === 'all'
+            ? 'All Months & Years'
+            : `${payrollMonth === 'all' ? 'All Months' : payrollMonth} ${payrollYear === 'all' ? '(All Years)' : payrollYear}`;
+        const totalNet = filteredPayroll.reduce((s, p) => s + (p.netSalary || 0), 0);
+        const totalPaid = filteredPayroll
+          .filter((p) => p.status === 'paid')
+          .reduce((s, p) => s + (p.netSalary || 0), 0);
+        const totalPending = filteredPayroll
+          .filter((p) => p.status !== 'paid')
+          .reduce((s, p) => s + (p.netSalary || 0), 0);
+        const totalDeductions = filteredPayroll.reduce(
+          (s, p) => s + (p.deductions || 0) + (p.taxDeduction || 0),
+          0
+        );
+
+        return (
+        <div className="space-y-4">
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Employees in Cycle"
+              value={filteredPayroll.length}
+              subtitle={`Cycle: ${cycleLabel}`}
+              icon={Users}
+              color="blue"
+            />
+            <StatCard
+              title="Total Net Payroll"
+              value={formatCurrency(totalNet)}
+              subtitle={`Deductions: ${formatCurrency(totalDeductions)}`}
+              icon={IndianRupee}
+              color="indigo"
+            />
+            <StatCard
+              title="Disbursed / Paid"
+              value={formatCurrency(totalPaid)}
+              subtitle={`${filteredPayroll.filter((p) => p.status === 'paid').length} paid`}
+              icon={CheckCircle}
+              color="emerald"
+            />
+            <StatCard
+              title="Pending Disbursement"
+              value={formatCurrency(totalPending)}
+              subtitle={`${filteredPayroll.filter((p) => p.status !== 'paid').length} pending`}
+              icon={Clock}
+              color="amber"
+            />
+          </div>
+
+          {/* Month & Year Filter Bar */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
+              <div className="xl:col-span-4">
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Search Employee
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Name, EMP ID, designation or dept..."
+                    className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="xl:col-span-3">
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Month
+                </label>
+                <SearchableSelect
+                  value={payrollMonth}
+                  onChange={setPayrollMonth}
+                  placeholder="Select month..."
+                  searchPlaceholder="Search month..."
+                  buttonClassName="py-2 px-3 text-xs"
+                  options={[
+                    { value: 'all', label: 'All Months' },
+                    ...PAYROLL_MONTHS.map((m) => ({ value: m, label: m })),
+                  ]}
+                />
+              </div>
+
+              <div className="xl:col-span-2">
+                <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                  Year
+                </label>
+                <SearchableSelect
+                  value={payrollYear}
+                  onChange={setPayrollYear}
+                  placeholder="Select year..."
+                  searchPlaceholder="Search year..."
+                  buttonClassName="py-2 px-3 text-xs"
+                  options={[
+                    { value: 'all', label: 'All Years' },
+                    ...payrollYearOptions.map((y) => ({ value: y, label: y })),
+                  ]}
+                />
+              </div>
+
+              <div className="xl:col-span-3 flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
+                {(['all', 'paid', 'unpaid'] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setPayrollStatusFilter(status)}
+                    className={`flex-1 px-2.5 py-1.5 rounded-md capitalize font-medium transition-colors ${
+                      payrollStatusFilter === status
+                        ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {status}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[700px]">
-            <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
-              <tr>
-                <th className="py-3 px-4">Employee</th>
-                <th className="py-3 px-4">Designation</th>
-                <th className="py-3 px-4">Basic Pay (₹)</th>
-                <th className="py-3 px-4">HRA & Allowances</th>
-                <th className="py-3 px-4">PF, PT & TDS</th>
-                <th className="py-3 px-4">Net Take-Home (₹)</th>
-                <th className="py-3 px-4">Disbursement</th>
-                <th className="py-3 px-4 text-right">Print Slip</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {payroll.map((pay) => (
-                <tr key={pay.id} className="hover:bg-slate-50">
-                  <td className="py-3 px-4 font-bold text-slate-900">
-                    {pay.staffName}
-                    <span className="text-[10px] text-slate-400 font-mono block font-normal">
-                      {pay.employeeId}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-slate-600">{pay.designation}</td>
-                  <td className="py-3 px-4">{formatCurrency(pay.basicSalary)}</td>
-                  <td className="py-3 px-4 text-emerald-700 font-semibold">
-                    +{formatCurrency(pay.allowances)}
-                  </td>
-                  <td className="py-3 px-4 text-rose-700 font-semibold">
-                    -{formatCurrency(pay.deductions + pay.taxDeduction)}
-                  </td>
-                  <td className="py-3 px-4 font-bold text-slate-900 text-sm">
-                    {formatCurrency(pay.netSalary)}
-                  </td>
-                  <td className="py-3 px-4">
-                    {pay.status === 'paid' ? (
-                      <Badge variant="success" size="sm">
-                        Paid ({formatDate(pay.paymentDate || '')})
-                      </Badge>
-                    ) : (
-                      <button
-                        onClick={() => markPayrollPaid(pay.id)}
-                        className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded font-bold text-[10px]"
-                      >
-                        Process NEFT
-                      </button>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <button
-                      onClick={() => setSelectedPayslip(pay)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> View Slip
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {/* Payroll Table */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-semibold text-zinc-900 dark:text-white text-sm">
+                  Monthly Compensation &amp; Hospital Payroll
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Cycle: {cycleLabel} Disbursement · Indian Rupee (₹)
+                </p>
+              </div>
+              <span className="text-xs px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 tabular-nums font-medium">
+                {filteredPayroll.length} record{filteredPayroll.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="overflow-x-auto max-h-[540px]">
+              <table className="w-full text-left text-xs min-w-[920px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                  <tr>
+                    <th className="py-3 px-3 w-12 text-center">S.No</th>
+                    <th className="py-3 px-4">Employee</th>
+                    <th className="py-3 px-4">Month / Year</th>
+                    <th className="py-3 px-4">Designation</th>
+                    <th className="py-3 px-4 text-right">Basic Pay (₹)</th>
+                    <th className="py-3 px-4 text-right">Allowances</th>
+                    <th className="py-3 px-4 text-right">PF / PT / TDS</th>
+                    <th className="py-3 px-4 text-right">Net Take-Home</th>
+                    <th className="py-3 px-4">Disbursement</th>
+                    <th className="py-3 px-4 text-right">Payslip</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {filteredPayroll.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-12 px-4 text-center space-y-2">
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                          No payroll data found for {cycleLabel}.
+                        </p>
+                        {availablePayrollCycles.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                            <span className="text-xs text-zinc-500">Available cycles:</span>
+                            {availablePayrollCycles.map((cycle) => {
+                              const [m, y] = cycle.split(/\s+/);
+                              return (
+                                <button
+                                  key={cycle}
+                                  type="button"
+                                  onClick={() => {
+                                    setPayrollMonth(m || 'all');
+                                    setPayrollYear(y || 'all');
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100"
+                                >
+                                  {cycle}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPayroll.map((pay, idx) => (
+                      <tr key={pay.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                        <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-zinc-900 dark:text-white">{pay.staffName}</p>
+                          <span className="text-[10px] text-zinc-500 font-mono block">
+                            {pay.employeeId}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-zinc-700 dark:text-zinc-300 tabular-nums">
+                          {pay.monthYear}
+                        </td>
+                        <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{pay.designation}</td>
+                        <td className="py-3 px-4 text-right tabular-nums">{formatCurrency(pay.basicSalary)}</td>
+                        <td className="py-3 px-4 text-right text-emerald-700 dark:text-emerald-400 font-medium tabular-nums">
+                          +{formatCurrency(pay.allowances)}
+                        </td>
+                        <td className="py-3 px-4 text-right text-rose-700 dark:text-rose-400 font-medium tabular-nums">
+                          -{formatCurrency(pay.deductions + pay.taxDeduction)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-zinc-900 dark:text-white tabular-nums">
+                          {formatCurrency(pay.netSalary)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {pay.status === 'paid' ? (
+                            <Badge variant="success" size="sm">
+                              Paid ({formatDate(pay.paymentDate || '')})
+                            </Badge>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => markPayrollPaid(pay.id)}
+                              className="px-2.5 py-1 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white rounded-md font-medium text-[11px]"
+                            >
+                              Process NEFT
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPayslip(pay)}
+                            className="px-2.5 py-1.5 rounded-md bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium text-[11px] inline-flex items-center gap-1.5"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                            View Slip
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Staff Modal */}
       <Modal

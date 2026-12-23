@@ -13,13 +13,14 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { PatientsView } from './components/patients/PatientsView';
 import { OpdTokensView } from './components/tokens/OpdTokensView';
 import { WardsView } from './components/wards/WardsView';
-import { HrmView } from './components/hrm/HrmView';
+import { HrmView, HrmSection } from './components/hrm/HrmView';
 import { DoctorView } from './components/doctor/DoctorView';
 import { PharmacyView } from './components/pharmacy/PharmacyView';
 import { PharmacyProcurementView } from './components/pharmacy/PharmacyProcurementView';
 import { LaboratoryView } from './components/laboratory/LaboratoryView';
 import { BillingView } from './components/billing/BillingView';
 import { FinanceView } from './components/finance/FinanceView';
+import { ReportsView, ReportSection } from './components/reports/ReportsView';
 import { OperationsView } from './components/operations/OperationsView';
 import { MastersView } from './components/masters/MastersView';
 import {
@@ -107,8 +108,38 @@ const AppContent: React.FC = () => {
       : activeModule === 'finance_balance_sheet'
       ? 'balance_sheet'
       : null;
+  const reportSection: ReportSection | null =
+    activeModule === 'reports_stock'
+      ? 'stock'
+      : activeModule === 'reports_sales'
+      ? 'sales'
+      : activeModule === 'reports_supplier'
+      ? 'supplier'
+      : null;
+  const hrmSection: HrmSection | null =
+    activeModule === 'hrm' || activeModule === 'hrm_master'
+      ? 'staff'
+      : activeModule === 'hrm_attendance'
+      ? 'attendance'
+      : activeModule === 'hrm_late'
+      ? 'late'
+      : activeModule === 'hrm_monthly'
+      ? 'monthly'
+      : activeModule === 'hrm_leave_permission'
+      ? 'leave_permission'
+      : activeModule === 'hrm_payroll'
+      ? 'payroll'
+      : null;
   const isAllowed = hasAccess(
-    procurementSection ? 'pharmacy' : financeSection ? 'finance' : activeModule
+    procurementSection
+      ? 'pharmacy'
+      : financeSection
+      ? 'finance'
+      : reportSection
+      ? 'reports'
+      : hrmSection
+      ? 'hrm'
+      : activeModule
   );
 
   return (
@@ -157,7 +188,7 @@ const AppContent: React.FC = () => {
                   />
                 )}
                 {activeModule === 'wards' && <WardsView />}
-                {activeModule === 'hrm' && <HrmView />}
+                {hrmSection && <HrmView key={hrmSection} initialSection={hrmSection} standalone />}
                 {activeModule === 'doctor' && <DoctorView />}
                 {activeModule === 'pharmacy' && <PharmacyView />}
                 {procurementSection && <PharmacyProcurementView key={procurementSection} section={procurementSection} />}
@@ -170,6 +201,7 @@ const AppContent: React.FC = () => {
                     standalone={financeSection !== 'process'}
                   />
                 )}
+                {reportSection && <ReportsView key={reportSection} section={reportSection} />}
                 {activeModule === 'operations' && <OperationsView />}
                 {activeModule === 'masters' && <MastersView />}
               </>

@@ -868,3 +868,38 @@ export interface AccountingVoucher {
   createdBy: string;
   createdAt: string;
 }
+
+// ==========================================
+// Procurement & Inventory Master Entities
+// ==========================================
+
+export type UomGroupType = 'Count / Packaging' | 'Volume' | 'Weight' | 'Medical / Lab';
+
+export interface UomItem {
+  id: string;
+  code: string;
+  name: string;
+  group: UomGroupType;
+  conversionNote?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface ItemCategoryMaster {
+  id: string;
+  code: string;
+  name: string;
+  defaultGstPercent: number;
+  description?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface GstSlabMaster {
+  id: string;
+  label: string;
+  ratePercent: number;
+  hsnHint?: string;
+  isActive: boolean;
+  createdAt: string;
+}

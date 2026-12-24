@@ -21,9 +21,10 @@ import { LaboratoryView } from './components/laboratory/LaboratoryView';
 import { BillingView } from './components/billing/BillingView';
 import { FinanceView } from './components/finance/FinanceView';
 import { AccountingVouchersView, AccountingSection } from './components/finance/AccountingVouchersView';
+import { PaymentsChequeView, PaymentChequeSection } from './components/finance/PaymentsChequeView';
 import { ReportsView, ReportSection } from './components/reports/ReportsView';
 import { OperationsView } from './components/operations/OperationsView';
-import { MastersView } from './components/masters/MastersView';
+import { MastersView, MasterSection } from './components/masters/MastersView';
 import {
   ShieldAlert,
   Sparkles,
@@ -119,6 +120,12 @@ const AppContent: React.FC = () => {
       : activeModule === 'finance_receipt'
       ? 'receipt'
       : null;
+  const paymentChequeSection: PaymentChequeSection | null =
+    activeModule === 'finance_payment'
+      ? 'payment'
+      : activeModule === 'finance_cheques'
+      ? 'cheques'
+      : null;
   const reportSection: ReportSection | null =
     activeModule === 'reports_stock'
       ? 'stock'
@@ -145,10 +152,34 @@ const AppContent: React.FC = () => {
       : activeModule === 'hrm_payroll'
       ? 'payroll'
       : null;
+  const masterSection: MasterSection | null =
+    activeModule === 'masters' || activeModule === 'masters_users'
+      ? 'users'
+      : activeModule === 'masters_roles'
+      ? 'roles'
+      : activeModule === 'masters_staff'
+      ? 'staff'
+      : activeModule === 'masters_departments'
+      ? 'departments'
+      : activeModule === 'masters_wards'
+      ? 'wards'
+      : activeModule === 'masters_pharmacy'
+      ? 'pharmacy'
+      : activeModule === 'masters_laboratory'
+      ? 'laboratory'
+      : activeModule === 'masters_suppliers'
+      ? 'suppliers'
+      : activeModule === 'masters_uoms'
+      ? 'uoms'
+      : activeModule === 'masters_categories'
+      ? 'categories'
+      : activeModule === 'masters_profile'
+      ? 'hospital_profile'
+      : null;
   const isAllowed = hasAccess(
     procurementSection
       ? 'pharmacy'
-      : financeSection || accountingSection
+      : financeSection || accountingSection || paymentChequeSection
       ? 'finance'
       : reportSection
       ? 'reports'
@@ -156,6 +187,8 @@ const AppContent: React.FC = () => {
       ? 'my_hrm'
       : hrmSection
       ? 'hrm'
+      : masterSection
+      ? 'masters'
       : activeModule
   );
 
@@ -221,9 +254,12 @@ const AppContent: React.FC = () => {
                 {accountingSection && (
                   <AccountingVouchersView key={accountingSection} section={accountingSection} />
                 )}
+                {paymentChequeSection && (
+                  <PaymentsChequeView key={paymentChequeSection} section={paymentChequeSection} />
+                )}
                 {reportSection && <ReportsView key={reportSection} section={reportSection} />}
                 {activeModule === 'operations' && <OperationsView />}
-                {activeModule === 'masters' && <MastersView />}
+                {masterSection && <MastersView key={masterSection} section={masterSection} />}
               </>
             ) : (
               /* RBAC Access Restricted Guard */

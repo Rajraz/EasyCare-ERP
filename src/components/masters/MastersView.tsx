@@ -20,12 +20,16 @@ import {
   Check,
   UserCheck,
   SlidersHorizontal,
+  Truck,
+  Ruler,
+  Tags,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
 import { MasterUsersTab } from './MasterUsersTab';
 import { RolesPermissionsTab } from './RolesPermissionsTab';
 import { HospitalProfileTab } from './HospitalProfileTab';
+import { ProcurementMastersTab } from './ProcurementMastersTab';
 import {
   Staff,
   Department,
@@ -42,7 +46,24 @@ import { DatePicker } from '../common/DatePicker';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { getExpiryInfo } from '../../lib/expiry';
 
-export const MastersView: React.FC = () => {
+export type MasterSection =
+  | 'users'
+  | 'roles'
+  | 'staff'
+  | 'departments'
+  | 'wards'
+  | 'pharmacy'
+  | 'laboratory'
+  | 'suppliers'
+  | 'uoms'
+  | 'categories'
+  | 'hospital_profile';
+
+interface MastersViewProps {
+  section?: MasterSection;
+}
+
+export const MastersView: React.FC<MastersViewProps> = ({ section }) => {
   const {
     staff,
     addStaff,
@@ -63,11 +84,17 @@ export const MastersView: React.FC = () => {
     addLabTest,
     updateLabTest,
     masterUsers,
+    vendors,
   } = useHospital();
 
-  const [activeTab, setActiveTab] = useState<
-    'users' | 'roles' | 'staff' | 'departments' | 'wards' | 'pharmacy' | 'laboratory' | 'hospital_profile'
-  >('users');
+  const [activeTab, setActiveTab] = useState<MasterSection>(section || 'users');
+
+  React.useEffect(() => {
+    if (section) {
+      setActiveTab(section);
+      setSearchTerm('');
+    }
+  }, [section]);
 
   // Search states
   const [searchTerm, setSearchTerm] = useState('');
@@ -508,8 +535,9 @@ export const MastersView: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Master Navigation Tabs */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-2 flex flex-wrap gap-1">
+      {/* Main Master Navigation Tabs (hidden when opened from a specific sidebar submenu item) */}
+      {!section && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-2 flex flex-wrap gap-1">
         <button
           onClick={() => {
             setActiveTab('users');
@@ -617,6 +645,51 @@ export const MastersView: React.FC = () => {
 
         <button
           onClick={() => {
+            setActiveTab('suppliers');
+            setSearchTerm('');
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'suppliers'
+              ? 'bg-sky-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Truck className="w-4 h-4" />
+          Supplier Master ({vendors.length})
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab('uoms');
+            setSearchTerm('');
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'uoms'
+              ? 'bg-sky-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Ruler className="w-4 h-4" />
+          UOM Master
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab('categories');
+            setSearchTerm('');
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'categories'
+              ? 'bg-sky-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Tags className="w-4 h-4" />
+          Categories & GST
+        </button>
+
+        <button
+          onClick={() => {
             setActiveTab('hospital_profile');
             setSearchTerm('');
           }}
@@ -630,6 +703,7 @@ export const MastersView: React.FC = () => {
           App Name & Hospital Profile
         </button>
       </div>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 0: MASTER USERS & CHANNEL ACCESS */}
@@ -640,6 +714,13 @@ export const MastersView: React.FC = () => {
       {/* TAB 0B: ROLES & PERMISSIONS */}
       {/* ========================================================================= */}
       {activeTab === 'roles' && <RolesPermissionsTab />}
+
+      {/* ========================================================================= */}
+      {/* TAB: SUPPLIER, UOM, CATEGORIES & GST MASTERS                              */}
+      {/* ========================================================================= */}
+      {(activeTab === 'suppliers' || activeTab === 'uoms' || activeTab === 'categories') && (
+        <ProcurementMastersTab mode={activeTab} onShowToast={showToast} />
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 6: HOSPITAL PROFILE & APP BRANDING */}

@@ -202,6 +202,10 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
   const [groupFilter, setGroupFilter] = useState<'all' | AccountGroupType>('all');
   const [toast, setToast] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSearchTerm('');
+  }, [section]);
+
   // Add / Edit Chart of Account Modal
   const [coaModalOpen, setCoaModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<ChartAccount | null>(null);
@@ -222,10 +226,17 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
   const [voucherModalOpen, setVoucherModalOpen] = useState(false);
   const [viewVoucher, setViewVoucher] = useState<AccountingVoucher | null>(null);
   const [vchDate, setVchDate] = useState(isoToday());
+  const [vchAmount, setVchAmount] = useState('');
   const [vchRef, setVchRef] = useState('');
   const [vchNarration, setVchNarration] = useState('');
   const [vchLines, setVchLines] = useState<Array<{ accountId: string; entryType: 'Dr' | 'Cr'; amount: string }>>([]);
   const [vchError, setVchError] = useState('');
+
+  const handleSingleAmountChange = (value: string) => {
+    setVchAmount(value);
+    setVchError('');
+    setVchLines((prev) => prev.map((row) => ({ ...row, amount: value })));
+  };
 
   const flashToast = (msg: string) => {
     setToast(msg);
@@ -330,6 +341,7 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
     );
 
     setVchDate(isoToday());
+    setVchAmount('');
     setVchRef('');
     setVchNarration('');
     setVchError('');
@@ -493,45 +505,45 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
   if (section === 'coa') {
     return (
       <div className="space-y-5 font-sans">
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-              Chart of Accounts (COA)
+        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="truncate">Chart of Accounts (COA)</span>
             </h1>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+            <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
               Tally-style ledger master with live opening &amp; closing Dr/Cr balances across Journal, Contra, and Receipt vouchers.
             </p>
           </div>
           <button
             type="button"
             onClick={openAddAccount}
-            className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center gap-1.5"
+            className="w-full sm:w-auto shrink-0 px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center justify-center gap-1.5"
           >
-            <PlusCircle className="w-4 h-4" />
+            <PlusCircle className="w-4 h-4 shrink-0" />
             Add Account Ledger
           </button>
         </div>
 
         {toast && (
-          <div className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4" />
-              {toast}
+          <div className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-start sm:items-center justify-between gap-2">
+            <span className="inline-flex items-start sm:items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="break-words">{toast}</span>
             </span>
-            <button type="button" onClick={() => setToast(null)} className="text-emerald-700"><X className="w-3.5 h-3.5" /></button>
+            <button type="button" onClick={() => setToast(null)} className="text-emerald-700 shrink-0"><X className="w-3.5 h-3.5" /></button>
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           <StatCard title="Total Ledgers" value={accounts.length} subtitle={`${accounts.filter((a) => a.isActive).length} active`} icon={BookOpen} color="blue" />
           <StatCard title="Total Assets (Dr)" value={formatCurrency(Math.abs(coaSummary.assets))} subtitle="Cash, Bank, Stock & Fixed" icon={IndianRupee} color="emerald" />
           <StatCard title="Liabilities & Equity" value={formatCurrency(Math.abs(coaSummary.liabilitiesEquity))} subtitle="Payables, Tax & Capital" icon={Scale} color="indigo" />
           <StatCard title="Vouchers Posted" value={vouchers.length} subtitle="Journal, Contra & Receipt" icon={FileSpreadsheet} color="amber" />
         </div>
 
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full sm:w-80">
+        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="relative w-full lg:max-w-sm">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -541,26 +553,96 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
               className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />
           </div>
-          <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
-            {(['all', ...GROUP_OPTIONS] as const).map((g) => (
-              <button
-                key={g}
-                type="button"
-                onClick={() => setGroupFilter(g)}
-                className={`px-3 py-1.5 rounded-md font-medium capitalize transition-colors ${
-                  groupFilter === g
-                    ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                }`}
-              >
-                {g}
-              </button>
-            ))}
+          <div className="w-full lg:w-auto overflow-x-auto no-scrollbar">
+            <div className="inline-flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs whitespace-nowrap">
+              {(['all', ...GROUP_OPTIONS] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGroupFilter(g)}
+                  className={`px-3 py-1.5 rounded-md font-medium capitalize transition-colors shrink-0 ${
+                    groupFilter === g
+                      ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
         <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto max-h-[560px]">
+          {/* Mobile & Tablet Cards */}
+          <div className="lg:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
+            {filteredAccounts.length === 0 ? (
+              <div className="py-12 px-4 text-center text-xs text-zinc-500">No account ledgers found.</div>
+            ) : (
+              filteredAccounts.map((acc, idx) => {
+                const signed = accountBalances.get(acc.id) || 0;
+                const closingType: 'Dr' | 'Cr' = signed >= 0 ? 'Dr' : 'Cr';
+                return (
+                  <div key={acc.id} className="p-4 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-zinc-400 tabular-nums">#{idx + 1}</span>
+                          <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">{acc.code}</span>
+                          <Badge
+                            variant={
+                              acc.group === 'Assets'
+                                ? 'info'
+                                : acc.group === 'Income'
+                                ? 'success'
+                                : acc.group === 'Expenses'
+                                ? 'warning'
+                                : acc.group === 'Liabilities'
+                                ? 'danger'
+                                : 'neutral'
+                            }
+                            size="sm"
+                          >
+                            {acc.group}
+                          </Badge>
+                        </div>
+                        <p className="font-semibold text-sm text-zinc-900 dark:text-white mt-1 break-words">{acc.name}</p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{acc.subGroup}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditAccount(acc)}
+                        className="px-2.5 py-1.5 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        Edit
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wide text-zinc-400">Opening Balance</p>
+                        <p className="font-medium text-zinc-700 dark:text-zinc-300 tabular-nums mt-0.5">
+                          {formatCurrency(acc.openingBalance)} <span className="text-[10px] text-zinc-400">{acc.openingType}</span>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] uppercase tracking-wide text-zinc-400">Closing Balance</p>
+                        <p className="font-bold text-zinc-900 dark:text-white tabular-nums mt-0.5">
+                          {formatCurrency(Math.abs(signed))}{' '}
+                          <span className={`text-[10px] font-semibold ${closingType === 'Dr' ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            {closingType}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden lg:block overflow-x-auto max-h-[560px]">
             <table className="w-full text-left text-xs min-w-[920px] border-collapse">
               <thead className="sticky top-0 z-10 bg-zinc-100 dark:bg-zinc-900 border-b-2 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 font-semibold uppercase text-[11px]">
                 <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
@@ -766,17 +848,17 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
               <button
                 type="button"
                 onClick={() => setCoaModalOpen(false)}
-                className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-700 dark:text-zinc-200"
+                className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 text-white font-medium rounded-md"
+                className="w-full sm:w-auto px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 text-white font-medium rounded-md"
               >
                 {editingAccount ? 'Update Ledger' : 'Save Ledger'}
               </button>
@@ -795,48 +877,50 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
   const totalVoucherAmount = sectionVouchers.reduce((s, v) => s + v.totalDebit, 0);
 
   return (
-    <div className="space-y-5 font-sans">
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+    <div className="space-y-4 sm:space-y-5 font-sans">
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
-              <MetaIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-              {meta.title}
+            <h1 className="text-lg sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+              <MetaIcon className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>{meta.title}</span>
             </h1>
             <Badge variant="info" size="sm">{meta.shortKey}</Badge>
           </div>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">{meta.subtitle}</p>
+          <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">{meta.subtitle}</p>
         </div>
 
         <button
           type="button"
           onClick={openNewVoucher}
-          className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center gap-1.5"
+          className="w-full sm:w-auto shrink-0 px-4 py-2.5 sm:py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center justify-center gap-1.5"
         >
-          <PlusCircle className="w-4 h-4" />
+          <PlusCircle className="w-4 h-4 shrink-0" />
           New {meta.prefix} Voucher
         </button>
       </div>
 
       {toast && (
-        <div className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" />
-            {toast}
+        <div className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-start sm:items-center justify-between gap-2">
+          <span className="inline-flex items-start sm:items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="break-words">{toast}</span>
           </span>
-          <button type="button" onClick={() => setToast(null)}><X className="w-3.5 h-3.5" /></button>
+          <button type="button" onClick={() => setToast(null)} className="shrink-0"><X className="w-3.5 h-3.5" /></button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard title={`${meta.title} Count`} value={sectionVouchers.length} subtitle={`Tally ${meta.shortKey} register`} icon={MetaIcon} color="blue" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+        <div className="sm:col-span-2 xl:col-span-1">
+          <StatCard title={`${meta.title} Count`} value={sectionVouchers.length} subtitle={`Tally ${meta.shortKey} register`} icon={MetaIcon} color="blue" />
+        </div>
         <StatCard title="Total Debit Posted" value={formatCurrency(totalVoucherAmount)} subtitle="Balanced double-entry" icon={IndianRupee} color="emerald" />
         <StatCard title="Total Credit Posted" value={formatCurrency(totalVoucherAmount)} subtitle="Dr = Cr verified" icon={Scale} color="indigo" />
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-80">
+      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="relative w-full lg:max-w-sm">
           <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -846,12 +930,108 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
             className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400"
           />
         </div>
-        <span className="text-xs text-zinc-500">{meta.hint}</span>
+        <span className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">{meta.hint}</span>
       </div>
 
-      {/* Tally-Style Voucher Register Table */}
+      {/* Tally-Style Voucher Register (Mobile Cards + Desktop Table) */}
       <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto max-h-[560px]">
+        {/* Mobile & Tablet Card List */}
+        <div className="lg:hidden divide-y divide-zinc-200 dark:divide-zinc-800">
+          {sectionVouchers.length === 0 ? (
+            <div className="py-12 px-4 text-center text-xs text-zinc-500">
+              No {meta.title.toLowerCase()} posted yet. Tap <strong>New {meta.prefix} Voucher</strong> to record one.
+            </div>
+          ) : (
+            sectionVouchers.map((v, idx) => (
+              <div key={v.id} className="p-4 space-y-3 text-xs">
+                {/* Card Header */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-[11px] text-zinc-400 tabular-nums">#{idx + 1}</span>
+                      <span className="font-mono font-semibold text-sm text-blue-700 dark:text-blue-400">
+                        {v.voucherNumber}
+                      </span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {v.date}
+                      </span>
+                    </div>
+                    {v.referenceNo && (
+                      <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 break-all">
+                        Ref: {v.referenceNo}
+                      </p>
+                    )}
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setViewVoucher(v)}
+                      className="p-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-blue-600 dark:text-blue-400"
+                      title="View / Print Voucher"
+                      aria-label="View / Print Voucher"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteVoucher(v.id)}
+                      className="p-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-500"
+                      title="Delete Voucher"
+                      aria-label="Delete Voucher"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Particulars */}
+                <div className="bg-zinc-50/70 dark:bg-zinc-900/40 border border-zinc-200/80 dark:border-zinc-800 rounded-md p-2.5 space-y-1.5">
+                  {v.lines.map((line) => (
+                    <div key={line.id} className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex items-start gap-1.5">
+                        <span
+                          className={`inline-block w-5 shrink-0 text-[10px] font-bold uppercase mt-0.5 ${
+                            line.entryType === 'Dr' ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {line.entryType === 'Dr' ? 'By' : 'To'}
+                        </span>
+                        <span className="font-medium text-zinc-900 dark:text-white break-words">
+                          {line.accountName}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-zinc-600 dark:text-zinc-300 tabular-nums shrink-0 whitespace-nowrap">
+                        {formatCurrency(line.amount)} {line.entryType}
+                      </span>
+                    </div>
+                  ))}
+                  <p className="text-[11px] italic text-zinc-500 dark:text-zinc-400 pt-1 border-t border-zinc-200/70 dark:border-zinc-800 break-words">
+                    {v.narration}
+                  </p>
+                </div>
+
+                {/* Debit / Credit Totals Strip */}
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <div className="rounded-md bg-blue-50/60 dark:bg-blue-950/25 border border-blue-100 dark:border-blue-900/40 px-2.5 py-1.5">
+                    <p className="text-[10px] uppercase tracking-wide text-blue-600 dark:text-blue-400 font-medium">Debit (Dr)</p>
+                    <p className="font-bold text-blue-700 dark:text-blue-300 tabular-nums text-xs sm:text-sm">
+                      {formatCurrency(v.totalDebit)}
+                    </p>
+                  </div>
+                  <div className="rounded-md bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-100 dark:border-emerald-900/40 px-2.5 py-1.5 text-right">
+                    <p className="text-[10px] uppercase tracking-wide text-emerald-600 dark:text-emerald-400 font-medium">Credit (Cr)</p>
+                    <p className="font-bold text-emerald-700 dark:text-emerald-300 tabular-nums text-xs sm:text-sm">
+                      {formatCurrency(v.totalCredit)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Tally-Style Register Table */}
+        <div className="hidden lg:block overflow-x-auto max-h-[560px]">
           <table className="w-full text-left text-xs min-w-[920px] border-collapse">
             <thead className="sticky top-0 z-10 bg-zinc-100 dark:bg-zinc-900 border-b-2 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 font-semibold uppercase text-[11px]">
               <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
@@ -884,8 +1064,8 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
                     </td>
                     <td className="py-3 px-4 space-y-1">
                       {v.lines.map((line) => (
-                        <div key={line.id} className="flex items-center justify-between gap-2 text-xs">
-                          <span>
+                        <div key={line.id} className="flex items-start justify-between gap-2 text-xs">
+                          <span className="min-w-0">
                             <span
                               className={`inline-block w-6 text-[10px] font-bold uppercase ${
                                 line.entryType === 'Dr' ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'
@@ -895,7 +1075,7 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
                             </span>
                             <span className="font-medium text-zinc-900 dark:text-white">{line.accountName}</span>
                           </span>
-                          <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
+                          <span className="text-[11px] font-mono text-zinc-500 tabular-nums shrink-0 whitespace-nowrap">
                             {formatCurrency(line.amount)} {line.entryType}
                           </span>
                         </div>
@@ -950,7 +1130,7 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
         maxWidth="2xl"
       >
         <form onSubmit={handlePostVoucher} className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Voucher Date *</label>
               <input
@@ -959,6 +1139,19 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
                 value={vchDate}
                 onChange={(e) => setVchDate(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Amount (₹) *</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                placeholder="Enter amount ₹"
+                value={vchAmount}
+                onChange={(e) => handleSingleAmountChange(e.target.value)}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md tabular-nums font-semibold"
               />
             </div>
             <div>
@@ -974,111 +1167,67 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
           </div>
 
           <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg p-3 space-y-2.5 bg-zinc-50/60 dark:bg-zinc-900/40">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-zinc-800 dark:text-zinc-200 uppercase text-[11px] tracking-wide">
-                By (Dr) / To (Cr) Ledger Lines
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setVchLines((prev) => [
-                    ...prev,
-                    { accountId: '', entryType: draftDebit > draftCredit ? 'Cr' : 'Dr', amount: '' },
-                  ])
-                }
-                className="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-blue-600 dark:text-blue-400 font-medium inline-flex items-center gap-1"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Add Line
-              </button>
-            </div>
+            <span className="block font-semibold text-zinc-800 dark:text-zinc-200 uppercase text-[11px] tracking-wide">
+              By (Dr) / To (Cr) Accounts
+            </span>
 
-            {vchLines.map((line, idx) => (
-              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                <div className="sm:col-span-2">
-                  <select
-                    value={line.entryType}
-                    onChange={(e) =>
-                      setVchLines((prev) =>
-                        prev.map((row, i) =>
-                          i === idx ? { ...row, entryType: e.target.value as 'Dr' | 'Cr' } : row
-                        )
-                      )
-                    }
-                    className={`w-full px-2.5 py-2 rounded-md border font-bold ${
-                      line.entryType === 'Dr'
-                        ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 text-blue-700 dark:text-blue-300'
-                        : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 text-emerald-700 dark:text-emerald-300'
-                    }`}
-                  >
-                    <option value="Dr">By (Dr)</option>
-                    <option value="Cr">To (Cr)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-6">
-                  <SearchableSelect
-                    value={line.accountId}
-                    onChange={(id) =>
-                      setVchLines((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, accountId: id } : row))
-                      )
-                    }
-                    placeholder="Select ledger account..."
-                    searchPlaceholder="Search ledger name or code..."
-                    buttonClassName="py-2 text-xs"
-                    options={selectableAccountsForVoucher.map((acc) => ({
-                      value: acc.id,
-                      label: `${acc.code} · ${acc.name}`,
-                      sublabel: `${acc.group} · ${acc.subGroup}`,
-                    }))}
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    placeholder="Amount ₹"
-                    value={line.amount}
-                    onChange={(e) =>
-                      setVchLines((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row))
-                      )
-                    }
-                    className="w-full px-3 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md tabular-nums font-semibold"
-                  />
-                </div>
-                <div className="sm:col-span-1 flex justify-end">
-                  {vchLines.length > 2 && (
-                    <button
-                      type="button"
-                      onClick={() => setVchLines((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-2 text-zinc-400 hover:text-rose-600"
+            <div className="space-y-2.5">
+              {vchLines.slice(0, 2).map((line, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white dark:bg-zinc-950 md:bg-transparent md:dark:bg-transparent border border-zinc-200 dark:border-zinc-800 md:border-0 rounded-md p-2.5 md:p-0 grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
+                >
+                  <div className="md:col-span-3">
+                    <div
+                      className={`w-full px-3 py-2 rounded-md border font-bold text-center md:text-left ${
+                        line.entryType === 'Dr'
+                          ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      }`}
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+                      {line.entryType === 'Dr' ? 'By (Dr)' : 'To (Cr)'}
+                    </div>
+                  </div>
+                  <div className="md:col-span-9 min-w-0">
+                    <SearchableSelect
+                      value={line.accountId}
+                      onChange={(id) =>
+                        setVchLines((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, accountId: id } : row))
+                        )
+                      }
+                      placeholder={line.entryType === 'Dr' ? 'Select Debit (Dr) account...' : 'Select Credit (Cr) account...'}
+                      searchPlaceholder="Search ledger name or code..."
+                      buttonClassName="py-2 text-xs"
+                      options={selectableAccountsForVoucher.map((acc) => ({
+                        value: acc.id,
+                        label: `${acc.code} · ${acc.name}`,
+                        sublabel: `${acc.group} · ${acc.subGroup}`,
+                      }))}
+                    />
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           {/* Live Dr / Cr Balance Strip */}
           <div
-            className={`px-4 py-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 tabular-nums ${
+            className={`px-3.5 sm:px-4 py-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 tabular-nums ${
               isDraftBalanced
                 ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
                 : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
             }`}
           >
-            <div className="flex flex-wrap items-center gap-4 font-semibold">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-4 font-semibold">
               <span>Debit (Dr): {formatCurrency(draftDebit)}</span>
               <span>Credit (Cr): {formatCurrency(draftCredit)}</span>
             </div>
-            <Badge variant={isDraftBalanced ? 'success' : 'warning'} size="sm">
-              {isDraftBalanced ? 'Balanced ✓' : `Difference: ${formatCurrency(draftDiff)}`}
-            </Badge>
+            <div className="self-start sm:self-auto shrink-0">
+              <Badge variant={isDraftBalanced ? 'success' : 'warning'} size="sm">
+                {isDraftBalanced ? 'Balanced ✓' : `Difference: ${formatCurrency(draftDiff)}`}
+              </Badge>
+            </div>
           </div>
 
           <div>
@@ -1094,24 +1243,24 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
           </div>
 
           {vchError && (
-            <div className="p-2.5 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div className="p-2.5 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 flex items-start sm:items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
               <span>{vchError}</span>
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
             <button
               type="button"
               onClick={() => setVoucherModalOpen(false)}
-              className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-700 dark:text-zinc-200"
+              className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-700 dark:text-zinc-200"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!isDraftBalanced}
-              className="px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium rounded-md"
+              className="w-full sm:w-auto px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium rounded-md"
             >
               Post {meta.prefix} Voucher
             </button>
@@ -1129,72 +1278,74 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
           maxWidth="2xl"
         >
           <div className="space-y-4 text-xs">
-            <div id="voucher-print-content" className="po-print-paper space-y-4 border border-zinc-200 dark:border-zinc-800 rounded-lg p-5">
-              <div className="flex justify-between items-start border-b border-zinc-200 dark:border-zinc-800 pb-3">
-                <div>
+            <div id="voucher-print-content" className="po-print-paper space-y-4 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 sm:p-5">
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+                <div className="min-w-0">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-600">
                     {voucherMeta[viewVoucher.voucherType].shortKey} Voucher
                   </p>
-                  <h2 className="text-base font-bold text-zinc-900 dark:text-white mt-0.5">
+                  <h2 className="text-base font-bold text-zinc-900 dark:text-white mt-0.5 break-words">
                     {hospitalProfile?.hospitalName || 'Easy Care Hospital'}
                   </h2>
                 </div>
-                <div className="text-right tabular-nums">
+                <div className="sm:text-right tabular-nums shrink-0">
                   <p className="font-mono font-bold text-zinc-900 dark:text-white">{viewVoucher.voucherNumber}</p>
                   <p className="text-[11px] text-zinc-500">Date: {viewVoucher.date}</p>
                 </div>
               </div>
 
-              <table className="w-full text-left text-xs border border-zinc-200 dark:border-zinc-800 border-collapse">
-                <thead className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-300 dark:border-zinc-700 font-semibold uppercase text-[11px]">
-                  <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
-                    <th className="py-2 px-3">Particulars</th>
-                    <th className="py-2 px-3 text-right w-32">Debit (₹)</th>
-                    <th className="py-2 px-3 text-right w-32">Credit (₹)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                  {viewVoucher.lines.map((line) => (
-                    <tr key={line.id} className="divide-x divide-zinc-200 dark:divide-zinc-800">
-                      <td className="py-2.5 px-3">
-                        <span className="font-bold mr-1.5 text-zinc-500">{line.entryType === 'Dr' ? 'By' : 'To'}</span>
-                        <span className="font-medium text-zinc-900 dark:text-white">{line.accountName}</span>
-                        <span className="ml-2 text-[10px] font-mono text-zinc-400">({line.accountCode})</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
-                        {line.entryType === 'Dr' ? formatCurrency(line.amount) : ''}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
-                        {line.entryType === 'Cr' ? formatCurrency(line.amount) : ''}
-                      </td>
+              <div className="overflow-x-auto -mx-1 px-1">
+                <table className="w-full text-left text-xs border border-zinc-200 dark:border-zinc-800 border-collapse min-w-[420px]">
+                  <thead className="bg-zinc-100 dark:bg-zinc-900 border-b border-zinc-300 dark:border-zinc-700 font-semibold uppercase text-[11px]">
+                    <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
+                      <th className="py-2 px-2.5 sm:px-3">Particulars</th>
+                      <th className="py-2 px-2.5 sm:px-3 text-right w-24 sm:w-32">Debit (₹)</th>
+                      <th className="py-2 px-2.5 sm:px-3 text-right w-24 sm:w-32">Credit (₹)</th>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-blue-50/60 dark:bg-blue-950/30 border-t-2 border-zinc-300 font-bold">
-                  <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
-                    <td className="py-2.5 px-3 text-right uppercase text-[11px]">Total</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(viewVoucher.totalDebit)}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(viewVoucher.totalCredit)}</td>
-                  </tr>
-                </tfoot>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {viewVoucher.lines.map((line) => (
+                      <tr key={line.id} className="divide-x divide-zinc-200 dark:divide-zinc-800">
+                        <td className="py-2.5 px-2.5 sm:px-3">
+                          <span className="font-bold mr-1.5 text-zinc-500">{line.entryType === 'Dr' ? 'By' : 'To'}</span>
+                          <span className="font-medium text-zinc-900 dark:text-white">{line.accountName}</span>
+                          <span className="ml-2 text-[10px] font-mono text-zinc-400">({line.accountCode})</span>
+                        </td>
+                        <td className="py-2.5 px-2.5 sm:px-3 text-right tabular-nums font-semibold whitespace-nowrap">
+                          {line.entryType === 'Dr' ? formatCurrency(line.amount) : ''}
+                        </td>
+                        <td className="py-2.5 px-2.5 sm:px-3 text-right tabular-nums font-semibold whitespace-nowrap">
+                          {line.entryType === 'Cr' ? formatCurrency(line.amount) : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-blue-50/60 dark:bg-blue-950/30 border-t-2 border-zinc-300 font-bold">
+                    <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
+                      <td className="py-2.5 px-2.5 sm:px-3 text-right uppercase text-[11px]">Total</td>
+                      <td className="py-2.5 px-2.5 sm:px-3 text-right tabular-nums whitespace-nowrap">{formatCurrency(viewVoucher.totalDebit)}</td>
+                      <td className="py-2.5 px-2.5 sm:px-3 text-right tabular-nums whitespace-nowrap">{formatCurrency(viewVoucher.totalCredit)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
 
-              <div className="text-[11px] text-zinc-600 dark:text-zinc-400">
+              <div className="text-[11px] text-zinc-600 dark:text-zinc-400 break-words">
                 <strong className="text-zinc-800 dark:text-zinc-200">Narration: </strong>
                 {viewVoucher.narration}
               </div>
 
-              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-between text-[11px] text-zinc-500">
+              <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:justify-between gap-2 text-[11px] text-zinc-500">
                 <span>Prepared By: <strong className="text-zinc-800 dark:text-zinc-200">{viewVoucher.createdBy}</strong></span>
                 <span>Authorized Signatory</span>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => printDocumentContent('voucher-print-content', 'po-print-sheet', 'printing-po')}
-                className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium inline-flex items-center gap-1.5"
+                className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium inline-flex items-center justify-center gap-1.5"
               >
                 <Printer className="w-3.5 h-3.5 text-blue-600" />
                 Print Voucher
@@ -1202,7 +1353,7 @@ export const AccountingVouchersView: React.FC<AccountingVouchersViewProps> = ({ 
               <button
                 type="button"
                 onClick={() => setViewVoucher(null)}
-                className="px-4 py-2 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md font-medium"
+                className="w-full sm:w-auto px-4 py-2 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md font-medium"
               >
                 Close
               </button>

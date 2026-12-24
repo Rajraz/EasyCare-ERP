@@ -979,7 +979,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
       return a.sortOrder - b.sortOrder;
     });
 
-    const openingBalance = 0;
+    const vendorObj = vendors.find((v) => v.name === selectedSupplierLedger);
+    const openingRaw = Math.max(0, Number(vendorObj?.openingBalance) || 0);
+    const openingBalance = vendorObj?.openingBalanceType === 'Dr' ? -openingRaw : openingRaw;
     let running = openingBalance;
     let totalDebit = 0;
     let totalCredit = 0;
@@ -1001,7 +1003,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
       closingBalance: running,
       entries,
     };
-  }, [selectedSupplierLedger, purchaseBills, debitNotes]);
+  }, [selectedSupplierLedger, purchaseBills, debitNotes, vendors]);
 
   const filteredSingleSupplierEntries = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();

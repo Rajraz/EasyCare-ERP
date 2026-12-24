@@ -40,6 +40,11 @@ import {
   ArrowLeftRight,
   Banknote,
   FileSpreadsheet,
+  UserCheck,
+  Truck,
+  Ruler,
+  Tags,
+  SlidersHorizontal,
 } from 'lucide-react';
 import Drawer from '@mui/material/Drawer';
 import Tooltip from '@mui/material/Tooltip';
@@ -73,6 +78,8 @@ export type ActiveModule =
   | 'finance_journal'
   | 'finance_contra'
   | 'finance_receipt'
+  | 'finance_payment'
+  | 'finance_cheques'
   | 'reports_stock'
   | 'reports_sales'
   | 'reports_supplier'
@@ -85,7 +92,18 @@ export type ActiveModule =
   | 'hrm_leave_permission'
   | 'hrm_payroll'
   | 'operations'
-  | 'masters';
+  | 'masters'
+  | 'masters_users'
+  | 'masters_roles'
+  | 'masters_staff'
+  | 'masters_departments'
+  | 'masters_wards'
+  | 'masters_pharmacy'
+  | 'masters_laboratory'
+  | 'masters_suppliers'
+  | 'masters_uoms'
+  | 'masters_categories'
+  | 'masters_profile';
 
 interface SidebarProps {
   activeModule: ActiveModule;
@@ -115,7 +133,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { hasAccess, logout, currentUser } = useAuth();
-  const { patients, beds, pharmacyItems, labOrders, leaves, permissions, attendance, staff, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes } =
+  const { patients, beds, pharmacyItems, labOrders, leaves, permissions, attendance, staff, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes, masterUsers, departments, wards, labTests, vendors } =
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -137,7 +155,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_coa' ||
       activeModule === 'finance_journal' ||
       activeModule === 'finance_contra' ||
-      activeModule === 'finance_receipt'
+      activeModule === 'finance_receipt' ||
+      activeModule === 'finance_payment' ||
+      activeModule === 'finance_cheques'
   );
   const [reportsExpanded, setReportsExpanded] = useState(
     () =>
@@ -156,6 +176,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm_monthly' ||
       activeModule === 'hrm_leave_permission' ||
       activeModule === 'hrm_payroll'
+  );
+  const [mastersExpanded, setMastersExpanded] = useState(
+    () => activeModule === 'masters' || activeModule.startsWith('masters_')
   );
   const navRef = useRef<HTMLElement | null>(null);
 
@@ -177,7 +200,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_ledger' ||
       activeModule === 'finance_bank' ||
       activeModule === 'finance_pnl' ||
-      activeModule === 'finance_balance_sheet'
+      activeModule === 'finance_balance_sheet' ||
+      activeModule === 'finance_coa' ||
+      activeModule === 'finance_journal' ||
+      activeModule === 'finance_contra' ||
+      activeModule === 'finance_receipt' ||
+      activeModule === 'finance_payment' ||
+      activeModule === 'finance_cheques'
     ) {
       setFinanceExpanded(true);
     } else if (
@@ -198,6 +227,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm_payroll'
     ) {
       setHrmExpanded(true);
+    } else if (activeModule === 'masters' || activeModule.startsWith('masters_')) {
+      setMastersExpanded(true);
     }
 
     const timer = window.setTimeout(() => {
@@ -453,6 +484,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {group.items.map((item) => {
                   const isReportsGroup = item.id === 'reports_stock';
                   const isHrmGroup = item.id === 'hrm';
+                  const isMastersGroup = item.id === 'masters';
                   const isAllowed = isHrmGroup
                     ? hasAccess('my_hrm') || hasAccess('hrm')
                     : hasAccess(isReportsGroup ? 'reports' : item.id);
@@ -483,12 +515,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     activeModule === 'hrm_monthly' ||
                     activeModule === 'hrm_leave_permission' ||
                     activeModule === 'hrm_payroll';
+                  const mastersSection = activeModule.startsWith('masters_');
                   const isActive =
                     activeModule === item.id ||
                     (item.id === 'pharmacy' && pharmacySection) ||
                     (item.id === 'finance' && financeSection) ||
                     (isReportsGroup && reportsSection) ||
-                    (isHrmGroup && hrmSection);
+                    (isHrmGroup && hrmSection) ||
+                    (isMastersGroup && mastersSection);
                   const Icon = item.icon;
 
                   const button = (
@@ -523,6 +557,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           } else {
                             setHrmExpanded((v) => !v);
                           }
+                        } else if (isMastersGroup) {
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setMastersExpanded(true);
+                          } else {
+                            setMastersExpanded((v) => !v);
+                          }
                         } else handleItemClick(item.id);
                       }}
                       aria-expanded={
@@ -534,6 +575,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? reportsExpanded
                           : isHrmGroup
                           ? hrmExpanded
+                          : isMastersGroup
+                          ? mastersExpanded
                           : undefined
                       }
                       aria-current={isActive ? 'page' : undefined}
@@ -543,7 +586,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           (item.id === 'pharmacy' && pharmacySection) ||
                           (item.id === 'finance' && financeSection) ||
                           (isReportsGroup && reportsSection) ||
-                          (isHrmGroup && hrmSection)
+                          (isHrmGroup && hrmSection) ||
+                          (isMastersGroup && mastersSection)
                         )
                           ? 'true'
                           : undefined
@@ -610,6 +654,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ))}
                           {isHrmGroup &&
                             (hrmExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
+                            ))}
+                          {isMastersGroup &&
+                            (mastersExpanded ? (
                               <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
@@ -744,6 +794,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       { id: 'finance_journal', label: 'Journal (F7)', SubIcon: FileSpreadsheet },
                       { id: 'finance_contra', label: 'Contra (F4)', SubIcon: ArrowLeftRight },
                       { id: 'finance_receipt', label: 'Receipt (F6)', SubIcon: Banknote },
+                      { id: 'finance_payment', label: 'Payment (F5)', SubIcon: Receipt },
+                      { id: 'finance_cheques', label: 'Cheque Book & Print', SubIcon: BookOpen },
                     ];
                     return (
                       <div key={item.id} className="space-y-1">
@@ -1037,6 +1089,76 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 })}
                               </>
                             )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (isMastersGroup) {
+                    const mastersSubItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = [
+                      { id: 'masters_users', label: 'Master Users & Access', SubIcon: UserCheck, count: masterUsers?.length || 0 },
+                      { id: 'masters_roles', label: 'Roles & Permissions', SubIcon: ShieldCheck },
+                      { id: 'masters_staff', label: 'Staff Directory', SubIcon: Users, count: staff.length },
+                      { id: 'masters_departments', label: 'Department Master', SubIcon: Building2, count: departments.length },
+                      { id: 'masters_wards', label: 'Wards & Beds Master', SubIcon: BedDouble, count: wards.length },
+                      { id: 'masters_pharmacy', label: 'Medicine Master / Formulary', SubIcon: Pill, count: pharmacyItems.length },
+                      { id: 'masters_laboratory', label: 'Diagnostic Test Master', SubIcon: FlaskConical, count: labTests.length },
+                      { id: 'masters_suppliers', label: 'Supplier Master', SubIcon: Truck, count: vendors.length },
+                      { id: 'masters_uoms', label: 'UOM Master', SubIcon: Ruler },
+                      { id: 'masters_categories', label: 'Categories & GST', SubIcon: Tags },
+                      { id: 'masters_profile', label: 'Hospital Profile', SubIcon: SlidersHorizontal },
+                    ];
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        {button}
+                        {mastersExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {mastersSubItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive =
+                                activeModule === id || (id === 'masters_users' && activeModule === 'masters');
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon
+                                      className={cn(
+                                        'w-3.5 h-3.5 shrink-0',
+                                        subActive ? 'text-white' : 'text-zinc-400 dark:text-zinc-500'
+                                      )}
+                                    />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span
+                                      className={cn(
+                                        'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                        subActive
+                                          ? 'bg-white/25 text-white'
+                                          : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                      )}
+                                    >
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

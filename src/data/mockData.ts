@@ -1397,6 +1397,8 @@ export interface Vendor {
   email: string;
   address: string;
   paymentTerms: string;
+  openingBalance?: number;
+  openingBalanceType?: 'Dr' | 'Cr';
 }
 
 export const initialVendors: Vendor[] = [
@@ -1410,6 +1412,8 @@ export const initialVendors: Vendor[] = [
     email: 'supply.order@cipla.com',
     address: 'Peninsula Business Park, Lower Parel, Mumbai',
     paymentTerms: '30 Days Net',
+    openingBalance: 45000,
+    openingBalanceType: 'Cr',
   },
   {
     id: 'ven-2',
@@ -1421,6 +1425,8 @@ export const initialVendors: Vendor[] = [
     email: 'orders.india@bbraun.com',
     address: 'B. Braun House, Boisar, Thane, Maharashtra',
     paymentTerms: '45 Days Net',
+    openingBalance: 28500,
+    openingBalanceType: 'Cr',
   },
   {
     id: 'ven-3',

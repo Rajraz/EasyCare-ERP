@@ -206,6 +206,9 @@ interface HospitalContextType {
 
   // Procurement & Accounts Payable (PO, GRN, Debit Note)
   vendors: Vendor[];
+  addVendor: (vendor: Omit<Vendor, 'id'>) => Vendor;
+  updateVendor: (id: string, updatedData: Partial<Vendor>) => void;
+  deleteVendor: (id: string) => void;
   purchaseOrders: PurchaseOrder[];
   addPurchaseOrder: (po: Omit<PurchaseOrder, 'id' | 'createdAt'>) => PurchaseOrder;
   updatePurchaseOrderStatus: (
@@ -319,7 +322,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [labOrders, setLabOrders] = useState<LabOrder[]>(() => getStorage('labOrders', initialLabOrders));
   const [invoices, setInvoices] = useState<Invoice[]>(() => getStorage('invoices', initialInvoices));
   const [transactions, setTransactions] = useState<FinancialTransaction[]>(() => getStorage('transactions', initialTransactions));
-  const [vendors] = useState<Vendor[]>(initialVendors);
+  const [vendors, setVendors] = useState<Vendor[]>(() => getStorage('vendors', initialVendors));
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => getStorage('purchaseOrders', initialPurchaseOrders));
   const [goodsReceiptNotes, setGoodsReceiptNotes] = useState<GoodsReceiptNote[]>(() => getStorage('goodsReceiptNotes', initialGoodsReceiptNotes));
   const [debitNotes, setDebitNotes] = useState<DebitNote[]>(() => getStorage('debitNotes', initialDebitNotes));
@@ -361,6 +364,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => setStorage('labOrders', labOrders), [labOrders]);
   useEffect(() => setStorage('invoices', invoices), [invoices]);
   useEffect(() => setStorage('transactions', transactions), [transactions]);
+  useEffect(() => setStorage('vendors', vendors), [vendors]);
   useEffect(() => setStorage('purchaseOrders', purchaseOrders), [purchaseOrders]);
   useEffect(() => setStorage('goodsReceiptNotes', goodsReceiptNotes), [goodsReceiptNotes]);
   useEffect(() => setStorage('debitNotes', debitNotes), [debitNotes]);
@@ -1250,6 +1254,23 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // =========================================================
   // Procurement & Accounts Payable (PO, GRN, Debit Note)
   // =========================================================
+
+  const addVendor = (vendorData: Omit<Vendor, 'id'>): Vendor => {
+    const newVendor: Vendor = {
+      ...vendorData,
+      id: `ven-${Date.now()}`,
+    };
+    setVendors((prev) => [newVendor, ...prev]);
+    return newVendor;
+  };
+
+  const updateVendor = (id: string, updatedData: Partial<Vendor>) => {
+    setVendors((prev) => prev.map((v) => (v.id === id ? { ...v, ...updatedData } : v)));
+  };
+
+  const deleteVendor = (id: string) => {
+    setVendors((prev) => prev.filter((v) => v.id !== id));
+  };
 
   const addPurchaseOrder = (poData: Omit<PurchaseOrder, 'id' | 'createdAt'>): PurchaseOrder => {
     const newPO: PurchaseOrder = {
@@ -2250,6 +2271,9 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         transactions,
         addTransaction,
         vendors,
+        addVendor,
+        updateVendor,
+        deleteVendor,
         purchaseOrders,
         addPurchaseOrder,
         updatePurchaseOrderStatus,

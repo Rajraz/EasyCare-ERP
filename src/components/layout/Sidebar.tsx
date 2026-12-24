@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -37,6 +37,9 @@ import {
   CalendarDays,
   CalendarCheck2,
   IndianRupee,
+  ArrowLeftRight,
+  Banknote,
+  FileSpreadsheet,
 } from 'lucide-react';
 import Drawer from '@mui/material/Drawer';
 import Tooltip from '@mui/material/Tooltip';
@@ -66,9 +69,15 @@ export type ActiveModule =
   | 'finance_bank'
   | 'finance_pnl'
   | 'finance_balance_sheet'
+  | 'finance_coa'
+  | 'finance_journal'
+  | 'finance_contra'
+  | 'finance_receipt'
   | 'reports_stock'
   | 'reports_sales'
   | 'reports_supplier'
+  | 'hrm_my_attendance'
+  | 'hrm_my_leave_permission'
   | 'hrm_master'
   | 'hrm_attendance'
   | 'hrm_late'
@@ -124,7 +133,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_ledger' ||
       activeModule === 'finance_bank' ||
       activeModule === 'finance_pnl' ||
-      activeModule === 'finance_balance_sheet'
+      activeModule === 'finance_balance_sheet' ||
+      activeModule === 'finance_coa' ||
+      activeModule === 'finance_journal' ||
+      activeModule === 'finance_contra' ||
+      activeModule === 'finance_receipt'
   );
   const [reportsExpanded, setReportsExpanded] = useState(
     () =>
@@ -135,6 +148,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [hrmExpanded, setHrmExpanded] = useState(
     () =>
       activeModule === 'hrm' ||
+      activeModule === 'hrm_my_attendance' ||
+      activeModule === 'hrm_my_leave_permission' ||
       activeModule === 'hrm_master' ||
       activeModule === 'hrm_attendance' ||
       activeModule === 'hrm_late' ||
@@ -142,6 +157,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm_leave_permission' ||
       activeModule === 'hrm_payroll'
   );
+  const navRef = useRef<HTMLElement | null>(null);
+
+  // Auto-expand the parent menu of the active route and scroll it smoothly into focus
+  useEffect(() => {
+    if (
+      activeModule === 'pharmacy' ||
+      activeModule === 'pharmacy_po' ||
+      activeModule === 'pharmacy_grn' ||
+      activeModule === 'pharmacy_clearance'
+    ) {
+      setPharmacyExpanded(true);
+    } else if (
+      activeModule === 'finance' ||
+      activeModule === 'finance_po' ||
+      activeModule === 'finance_grn' ||
+      activeModule === 'finance_debit_notes' ||
+      activeModule === 'finance_payables' ||
+      activeModule === 'finance_ledger' ||
+      activeModule === 'finance_bank' ||
+      activeModule === 'finance_pnl' ||
+      activeModule === 'finance_balance_sheet'
+    ) {
+      setFinanceExpanded(true);
+    } else if (
+      activeModule === 'reports_stock' ||
+      activeModule === 'reports_sales' ||
+      activeModule === 'reports_supplier'
+    ) {
+      setReportsExpanded(true);
+    } else if (
+      activeModule === 'hrm' ||
+      activeModule === 'hrm_my_attendance' ||
+      activeModule === 'hrm_my_leave_permission' ||
+      activeModule === 'hrm_master' ||
+      activeModule === 'hrm_attendance' ||
+      activeModule === 'hrm_late' ||
+      activeModule === 'hrm_monthly' ||
+      activeModule === 'hrm_leave_permission' ||
+      activeModule === 'hrm_payroll'
+    ) {
+      setHrmExpanded(true);
+    }
+
+    const timer = window.setTimeout(() => {
+      const activeEl = navRef.current?.querySelector('[data-sidebar-active="true"]');
+      if (activeEl instanceof HTMLElement) {
+        activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeModule]);
 
   const occupiedBedsCount = beds.filter((b) => b.status === 'occupied').length;
   const lowStockMedsCount = pharmacyItems.filter((m) => m.stockQuantity <= m.reorderLevel).length;
@@ -371,7 +437,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Scrollable Navigation Body */}
         <div className="flex-1 overflow-y-auto no-scrollbar flex flex-col">
           {/* Primary Navigation Groups */}
-          <nav className="p-3 space-y-5">
+          <nav ref={navRef} className="p-3 space-y-5">
             {navGroups.map((group) => (
               <div key={group.title} className="space-y-0.5">
                 {!compact ? (
@@ -387,7 +453,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {group.items.map((item) => {
                   const isReportsGroup = item.id === 'reports_stock';
                   const isHrmGroup = item.id === 'hrm';
-                  const isAllowed = hasAccess(isReportsGroup ? 'reports' : item.id);
+                  const isAllowed = isHrmGroup
+                    ? hasAccess('my_hrm') || hasAccess('hrm')
+                    : hasAccess(isReportsGroup ? 'reports' : item.id);
                   const pharmacySection = activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance';
                   const financeSection =
                     activeModule === 'finance_po' ||
@@ -397,12 +465,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     activeModule === 'finance_ledger' ||
                     activeModule === 'finance_bank' ||
                     activeModule === 'finance_pnl' ||
-                    activeModule === 'finance_balance_sheet';
+                    activeModule === 'finance_balance_sheet' ||
+                    activeModule === 'finance_coa' ||
+                    activeModule === 'finance_journal' ||
+                    activeModule === 'finance_contra' ||
+                    activeModule === 'finance_receipt';
                   const reportsSection =
                     activeModule === 'reports_stock' ||
                     activeModule === 'reports_sales' ||
                     activeModule === 'reports_supplier';
                   const hrmSection =
+                    activeModule === 'hrm_my_attendance' ||
+                    activeModule === 'hrm_my_leave_permission' ||
                     activeModule === 'hrm_master' ||
                     activeModule === 'hrm_attendance' ||
                     activeModule === 'hrm_late' ||
@@ -463,13 +537,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           : undefined
                       }
                       aria-current={isActive ? 'page' : undefined}
+                      data-sidebar-active={
+                        isActive &&
+                        !(
+                          (item.id === 'pharmacy' && pharmacySection) ||
+                          (item.id === 'finance' && financeSection) ||
+                          (isReportsGroup && reportsSection) ||
+                          (isHrmGroup && hrmSection)
+                        )
+                          ? 'true'
+                          : undefined
+                      }
                       title={!compact ? item.desc : undefined}
                       className={cn(
-                        'w-full flex items-center justify-between rounded text-left transition-all',
+                        'relative w-full flex items-center justify-between rounded-md text-left transition-all',
                         compact ? 'px-0 py-2 justify-center' : 'py-2 px-3',
                         isActive
-                          ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-medium'
-                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 hover:text-zinc-900 dark:hover:text-white',
+                          ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold border-l-[3px] border-l-blue-600 ring-1 ring-blue-200/80 dark:ring-blue-900/60 shadow-xs'
+                          : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 hover:text-zinc-900 dark:hover:text-white border-l-[3px] border-l-transparent',
                         !isAllowed && 'opacity-50 hover:opacity-75'
                       )}
                     >
@@ -576,11 +661,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 <button
                                   type="button"
                                   key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
                                   onClick={() => handleItemClick(id)}
                                   className={cn(
                                     'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
                                     subActive
-                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
                                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
                                   )}
                                 >
@@ -589,7 +676,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       className={cn(
                                         'w-3.5 h-3.5 shrink-0',
                                         subActive
-                                          ? 'text-blue-600 dark:text-blue-400'
+                                          ? 'text-white'
                                           : 'text-zinc-400 dark:text-zinc-500'
                                       )}
                                     />
@@ -599,7 +686,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     <span
                                       className={cn(
                                         'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
-                                        accent === 'amber'
+                                        subActive
+                                          ? 'bg-white/25 text-white'
+                                          : accent === 'amber'
                                           ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
                                           : 'bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
                                       )}
@@ -651,6 +740,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       { id: 'finance_bank', label: 'Bank Statement', SubIcon: Landmark },
                       { id: 'finance_pnl', label: 'P&L Statement', SubIcon: TrendingUp },
                       { id: 'finance_balance_sheet', label: 'Balance Sheet', SubIcon: Scale },
+                      { id: 'finance_coa', label: 'Chart of Accounts', SubIcon: BookOpen },
+                      { id: 'finance_journal', label: 'Journal (F7)', SubIcon: FileSpreadsheet },
+                      { id: 'finance_contra', label: 'Contra (F4)', SubIcon: ArrowLeftRight },
+                      { id: 'finance_receipt', label: 'Receipt (F6)', SubIcon: Banknote },
                     ];
                     return (
                       <div key={item.id} className="space-y-1">
@@ -663,11 +756,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 <button
                                   type="button"
                                   key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
                                   onClick={() => handleItemClick(id)}
                                   className={cn(
                                     'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
                                     subActive
-                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
                                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
                                   )}
                                 >
@@ -676,14 +771,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       className={cn(
                                         'w-3.5 h-3.5 shrink-0',
                                         subActive
-                                          ? 'text-blue-600 dark:text-blue-400'
+                                          ? 'text-white'
                                           : 'text-zinc-400 dark:text-zinc-500'
                                       )}
                                     />
                                     <span className="truncate">{label}</span>
                                   </span>
                                   {typeof count === 'number' && count > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                    <span
+                                      className={cn(
+                                        'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                        subActive
+                                          ? 'bg-white/25 text-white'
+                                          : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                      )}
+                                    >
                                       {count}
                                     </span>
                                   )}
@@ -730,11 +832,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 <button
                                   type="button"
                                   key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
                                   onClick={() => handleItemClick(id)}
                                   className={cn(
                                     'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
                                     subActive
-                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
                                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
                                   )}
                                 >
@@ -743,14 +847,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       className={cn(
                                         'w-3.5 h-3.5 shrink-0',
                                         subActive
-                                          ? 'text-blue-600 dark:text-blue-400'
+                                          ? 'text-white'
                                           : 'text-zinc-400 dark:text-zinc-500'
                                       )}
                                     />
                                     <span className="truncate">{label}</span>
                                   </span>
                                   {typeof count === 'number' && count > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                    <span
+                                      className={cn(
+                                        'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                        subActive
+                                          ? 'bg-white/25 text-white'
+                                          : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                      )}
+                                    >
                                       {count}
                                     </span>
                                   )}
@@ -763,64 +874,94 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     );
                   }
                   if (isHrmGroup) {
-                    const hrmSubItems: {
+                    const myPendingLeaves = leaves.filter(
+                      (l) => l.status === 'pending' && l.staffId === currentUser?.id
+                    ).length;
+                    const myPendingPerms = permissions.filter(
+                      (p) => p.status === 'pending' && p.staffId === currentUser?.id
+                    ).length;
+                    const selfServiceItems: {
                       id: ActiveModule;
                       label: string;
                       SubIcon: React.ComponentType<{ className?: string }>;
                       count?: number;
                     }[] = [
                       {
-                        id: 'hrm_master',
-                        label: 'Master',
-                        SubIcon: Users,
-                        count: staff.length,
+                        id: 'hrm_my_attendance',
+                        label: 'My Attendance',
+                        SubIcon: UserCheck2,
                       },
                       {
-                        id: 'hrm_attendance',
-                        label: 'Daily Attendance',
-                        SubIcon: Clock,
-                        count: attendance.length,
-                      },
-                      {
-                        id: 'hrm_late',
-                        label: 'Daily Late',
-                        SubIcon: AlertTriangle,
-                        count: lateAttendanceCount,
-                      },
-                      {
-                        id: 'hrm_monthly',
-                        label: 'Monthly Attendance',
-                        SubIcon: CalendarDays,
-                      },
-                      {
-                        id: 'hrm_leave_permission',
-                        label: 'Leave & Permission',
+                        id: 'hrm_my_leave_permission',
+                        label: 'My Leave & Permission',
                         SubIcon: CalendarCheck2,
-                        count: pendingLeavesCount + pendingPermissionsCount,
-                      },
-                      {
-                        id: 'hrm_payroll',
-                        label: 'Payroll',
-                        SubIcon: IndianRupee,
+                        count: myPendingLeaves + myPendingPerms,
                       },
                     ];
+                    const hrmAdminItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = hasAccess('hrm')
+                      ? [
+                          {
+                            id: 'hrm_master',
+                            label: 'Master',
+                            SubIcon: Users,
+                            count: staff.length,
+                          },
+                          {
+                            id: 'hrm_attendance',
+                            label: 'Daily Attendance',
+                            SubIcon: Clock,
+                            count: attendance.length,
+                          },
+                          {
+                            id: 'hrm_late',
+                            label: 'Daily Late',
+                            SubIcon: AlertTriangle,
+                            count: lateAttendanceCount,
+                          },
+                          {
+                            id: 'hrm_monthly',
+                            label: 'Monthly Attendance',
+                            SubIcon: CalendarDays,
+                          },
+                          {
+                            id: 'hrm_leave_permission',
+                            label: 'Leave & Permission',
+                            SubIcon: CalendarCheck2,
+                            count: pendingLeavesCount + pendingPermissionsCount,
+                          },
+                          {
+                            id: 'hrm_payroll',
+                            label: 'Payroll',
+                            SubIcon: IndianRupee,
+                          },
+                        ]
+                      : [];
                     return (
                       <div key={item.id} className="space-y-1">
                         {button}
                         {hrmExpanded && (
                           <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
-                            {hrmSubItems.map(({ id, label, SubIcon, count }) => {
-                              const subActive =
-                                activeModule === id || (id === 'hrm_master' && activeModule === 'hrm');
+                            <p className="px-2 pt-0.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                              My Self-Service
+                            </p>
+                            {selfServiceItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive = activeModule === id;
                               return (
                                 <button
                                   type="button"
                                   key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
                                   onClick={() => handleItemClick(id)}
                                   className={cn(
                                     'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
                                     subActive
-                                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium border border-blue-200/80 dark:border-blue-900/70'
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
                                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
                                   )}
                                 >
@@ -828,21 +969,74 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     <SubIcon
                                       className={cn(
                                         'w-3.5 h-3.5 shrink-0',
-                                        subActive
-                                          ? 'text-blue-600 dark:text-blue-400'
-                                          : 'text-zinc-400 dark:text-zinc-500'
+                                        subActive ? 'text-white' : 'text-zinc-400 dark:text-zinc-500'
                                       )}
                                     />
                                     <span className="truncate">{label}</span>
                                   </span>
                                   {typeof count === 'number' && count > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] font-medium leading-none tabular-nums shrink-0">
+                                    <span
+                                      className={cn(
+                                        'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                        subActive
+                                          ? 'bg-white/25 text-white'
+                                          : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                      )}
+                                    >
                                       {count}
                                     </span>
                                   )}
                                 </button>
                               );
                             })}
+                            {hrmAdminItems.length > 0 && (
+                              <>
+                                <p className="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                                  HR Administration
+                                </p>
+                                {hrmAdminItems.map(({ id, label, SubIcon, count }) => {
+                                  const subActive =
+                                    activeModule === id || (id === 'hrm_master' && activeModule === 'hrm');
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={id}
+                                      data-sidebar-active={subActive ? 'true' : undefined}
+                                      aria-current={subActive ? 'page' : undefined}
+                                      onClick={() => handleItemClick(id)}
+                                      className={cn(
+                                        'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                        subActive
+                                          ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
+                                          : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                      )}
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <SubIcon
+                                          className={cn(
+                                            'w-3.5 h-3.5 shrink-0',
+                                            subActive ? 'text-white' : 'text-zinc-400 dark:text-zinc-500'
+                                          )}
+                                        />
+                                        <span className="truncate">{label}</span>
+                                      </span>
+                                      {typeof count === 'number' && count > 0 && (
+                                        <span
+                                          className={cn(
+                                            'px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0',
+                                            subActive
+                                              ? 'bg-white/25 text-white'
+                                              : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                          )}
+                                        >
+                                          {count}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </>
+                            )}
                           </div>
                         )}
                       </div>

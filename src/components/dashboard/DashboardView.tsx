@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { StatCard } from '../common/StatCard';
 import { Badge } from '../common/Badge';
 import { formatCurrency, formatDate } from '../../lib/utils';
+import { getExpiryInfo } from '../../lib/expiry';
 import {
   ResponsiveContainer,
   BarChart,
@@ -63,6 +64,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
     .reduce((sum, inv) => sum + inv.paidAmount, 0);
 
   const lowStockDrugs = pharmacyItems.filter((i) => i.stockQuantity <= i.reorderLevel);
+  const expiredProducts = pharmacyItems.filter((i) => getExpiryInfo(i.expiryDate).isExpired);
+  const expiringSoonProducts = pharmacyItems.filter((i) => getExpiryInfo(i.expiryDate).isExpiringSoon);
   const abnormalLabOrders = labOrders.filter((o) => o.isAbnormal);
 
   // Admission trends chart data
@@ -141,6 +144,97 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
           </button>
         </div>
       </div>
+
+      {/* Expired & Expiring Soon Products Alert Banner */}
+      {(expiredProducts.length > 0 || expiringSoonProducts.length > 0) && (
+        <div
+          className={`rounded-lg border px-4 py-3.5 sm:px-5 flex flex-col gap-3 ${
+            expiredProducts.length > 0
+              ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/70'
+              : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/70'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`p-1.5 rounded-md ${
+                  expiredProducts.length > 0
+                    ? 'bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-400'
+                    : 'bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div>
+                <h3
+                  className={`text-sm font-semibold ${
+                    expiredProducts.length > 0
+                      ? 'text-rose-900 dark:text-rose-200'
+                      : 'text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  {expiredProducts.length > 0
+                    ? `${expiredProducts.length} Expired Product${expiredProducts.length === 1 ? '' : 's'} in Inventory`
+                    : `${expiringSoonProducts.length} Product${expiringSoonProducts.length === 1 ? '' : 's'} Expiring Soon`}
+                </h3>
+                <p
+                  className={`text-xs ${
+                    expiredProducts.length > 0
+                      ? 'text-rose-700 dark:text-rose-300'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {expiredProducts.length > 0 && expiringSoonProducts.length > 0
+                    ? `Also ${expiringSoonProducts.length} item${expiringSoonProducts.length === 1 ? '' : 's'} expiring within 90 days.`
+                    : expiredProducts.length > 0
+                    ? 'Quarantine expired batches immediately before dispensing.'
+                    : 'Review upcoming batch expiries within the next 90 days.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('pharmacy')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                expiredProducts.length > 0
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : 'bg-amber-600 hover:bg-amber-700 text-white'
+              }`}
+            >
+              View Pharmacy Inventory
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {[...expiredProducts, ...expiringSoonProducts].slice(0, 6).map((prod) => {
+              const info = getExpiryInfo(prod.expiryDate);
+              return (
+                <div
+                  key={prod.id}
+                  onClick={() => onNavigate('pharmacy')}
+                  className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md px-3 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-rose-300 dark:hover:border-rose-800 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-white truncate">{prod.name}</p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono truncate">
+                      Batch: {prod.batchNumber} · Stock: {prod.stockQuantity}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <Badge variant={info.isExpired ? 'danger' : 'warning'} size="sm">
+                      {info.badgeLabel}
+                    </Badge>
+                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
+                      Exp: {formatDate(prod.expiryDate)}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Primary KPI Stats Grid (Reference StatsGrid.jsx) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -529,18 +623,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
             </div>
 
             <div className="p-4 space-y-2.5">
-              {pharmacyItems.slice(0, 4).map((med) => (
+              {pharmacyItems.slice(0, 4).map((med) => {
+                const exp = getExpiryInfo(med.expiryDate);
+                return (
                 <div
                   key={med.id}
                   onClick={() => onNavigate('pharmacy')}
-                  className="p-3 rounded-md bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  className={`p-3 rounded-md transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                    exp.isExpired
+                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50'
+                      : 'bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
                 >
                   <div className="min-w-0">
-                    <h4 className="text-xs font-medium text-zinc-800 dark:text-white truncate">
-                      {med.name}
-                    </h4>
+                    <div className="flex items-center gap-1.5">
+                      <h4 className="text-xs font-medium text-zinc-800 dark:text-white truncate">
+                        {med.name}
+                      </h4>
+                      {exp.isExpired && (
+                        <Badge variant="danger" size="sm">Expired</Badge>
+                      )}
+                      {exp.isExpiringSoon && (
+                        <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>
+                      )}
+                    </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                      {med.genericName}
+                      {med.genericName} · <span className={`tabular-nums ${exp.isExpired ? 'text-rose-600 dark:text-rose-400 font-medium' : ''}`}>Exp: {formatDate(med.expiryDate)}</span>
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -558,7 +666,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
                     </p>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               <button
                 type="button"

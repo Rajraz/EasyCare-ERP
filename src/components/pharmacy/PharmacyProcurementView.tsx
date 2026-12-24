@@ -28,6 +28,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { GoodsReceiptNote, GrnItem, PurchaseOrder, PurchaseOrderStatus } from '../../types/hospital';
 import { formatApprovalTimestamp, formatCurrency, formatDate } from '../../lib/utils';
+import { getExpiryInfo } from '../../lib/expiry';
 import { DEFAULT_PAYMENT_TERM, PAYMENT_TERMS_OPTIONS } from '../../lib/paymentTerms';
 import { printDocumentContent } from '../../lib/print';
 import { Modal } from '../common/Modal';
@@ -940,12 +941,15 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                 searchPlaceholder="Search brand, generic, category or supplier..."
                 options={pharmacyItems.map((m) => {
                   const alreadyInOrder = lines.some((l) => l.medicineId === m.id);
+                  const exp = getExpiryInfo(m.expiryDate);
                   return {
                     value: m.id,
                     label: m.name,
                     sublabel: [
                       m.genericName,
                       `Stock: ${m.stockQuantity}`,
+                      `Exp: ${formatDate(m.expiryDate)}`,
+                      exp.isExpired ? 'EXPIRED' : exp.isExpiringSoon ? exp.badgeLabel : '',
                       formatCurrency(m.unitPrice),
                       alreadyInOrder ? 'Already in order' : '',
                     ]

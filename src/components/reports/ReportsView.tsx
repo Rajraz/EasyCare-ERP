@@ -18,7 +18,8 @@ import {
   FileText,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
-import { formatCurrency } from '../../lib/utils';
+import { formatCurrency, formatDate } from '../../lib/utils';
+import { getExpiryInfo } from '../../lib/expiry';
 import { printDocumentContent } from '../../lib/print';
 import { StatCard } from '../common/StatCard';
 import { Badge } from '../common/Badge';
@@ -93,7 +94,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
   // Stock filters
   const [stockCategory, setStockCategory] = useState('all');
   const [stockSupplier, setStockSupplier] = useState('all');
-  const [stockStatus, setStockStatus] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>('all');
+  const [stockStatus, setStockStatus] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock' | 'expired' | 'expiring_soon'>('all');
 
   // Sales filters
   const [salesMode, setSalesMode] = useState<'product' | 'bill'>('product');
@@ -190,6 +191,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
         returnQty,
         stockValue,
         status,
+        expiryInfo: getExpiryInfo(item.expiryDate),
       };
     });
   }, [pharmacyItems, goodsReceiptNotes, pharmacyBills, debitNotes, dateFrom, dateTo]);
@@ -199,7 +201,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
     return stockReportRows.filter((row) => {
       const matchCat = stockCategory === 'all' || row.category === stockCategory;
       const matchSup = stockSupplier === 'all' || row.supplier === stockSupplier;
-      const matchStatus = stockStatus === 'all' || row.status === stockStatus;
+      const matchStatus =
+        stockStatus === 'all' ||
+        (stockStatus === 'expired'
+          ? row.expiryInfo.isExpired
+          : stockStatus === 'expiring_soon'
+          ? row.expiryInfo.isExpiringSoon
+          : row.status === stockStatus);
       const matchQuery =
         !q ||
         (row.name || '').toLowerCase().includes(q) ||
@@ -220,9 +228,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
         acc.sold += r.soldQty || 0;
         acc.returns += r.returnQty || 0;
         if (r.status === 'low_stock' || r.status === 'out_of_stock') acc.alerts += 1;
+        if (r.expiryInfo.isExpired) acc.expired += 1;
         return acc;
       },
-      { units: 0, value: 0, inward: 0, sold: 0, returns: 0, alerts: 0 }
+      { units: 0, value: 0, inward: 0, sold: 0, returns: 0, alerts: 0, expired: 0 }
     );
   }, [filteredStockRows]);
 
@@ -660,7 +669,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
           <StatCard title="Total Products" value={filteredStockRows.length} subtitle="Active inventory SKUs" icon={Package} color="blue" />
           <StatCard title="Current Stock Units" value={stockTotals.units.toLocaleString()} subtitle={`Inward: ${stockTotals.inward} · Sold: ${stockTotals.sold}`} icon={Boxes} color="emerald" />
           <StatCard title="Total Stock Value" value={formatCurrency(stockTotals.value)} subtitle="At current unit rate" icon={IndianRupee} color="indigo" />
-          <StatCard title="Low / Out of Stock" value={stockTotals.alerts} subtitle="Items at or below reorder" icon={AlertTriangle} color="rose" />
+          <StatCard title="Low / Out of Stock" value={stockTotals.alerts} subtitle={`${stockTotals.expired} expired batch${stockTotals.expired === 1 ? '' : 'es'}`} icon={AlertTriangle} color="rose" />
         </div>
       )}
 
@@ -817,6 +826,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
                 ['in_stock', 'In Stock'],
                 ['low_stock', 'Low Stock'],
                 ['out_of_stock', 'Out of Stock'],
+                ['expired', 'Expired'],
+                ['expiring_soon', 'Expiring Soon'],
               ] as const).map(([val, label]) => (
                 <button
                   key={val}
@@ -824,7 +835,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
                   onClick={() => setStockStatus(val)}
                   className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
                     stockStatus === val
-                      ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                      ? val === 'expired'
+                        ? 'bg-rose-600 text-white shadow-sm'
+                        : 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : val === 'expired'
+                      ? 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                   }`}
                 >
@@ -938,7 +953,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ section }) => {
                       <td className="py-3 px-3 text-zinc-700 dark:text-zinc-300 whitespace-nowrap">{row.category}</td>
                       <td className="py-3 px-3 whitespace-nowrap tabular-nums">
                         <div className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200">{row.batchNumber}</div>
-                        <div className="text-[10px] text-zinc-500">Exp: {row.expiryDate}</div>
+                        <div className={`text-[10px] ${row.expiryInfo.isExpired ? 'text-rose-600 dark:text-rose-400 font-semibold' : row.expiryInfo.isExpiringSoon ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-zinc-500'}`}>
+                          Exp: {formatDate(row.expiryDate)}
+                        </div>
+                        {row.expiryInfo.isExpired && (
+                          <div className="mt-0.5"><Badge variant="danger" size="sm">Expired</Badge></div>
+                        )}
+                        {row.expiryInfo.isExpiringSoon && (
+                          <div className="mt-0.5"><Badge variant="warning" size="sm">{row.expiryInfo.badgeLabel}</Badge></div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-zinc-600 dark:text-zinc-400 max-w-[160px] truncate" title={row.supplier}>
                         {row.supplier}

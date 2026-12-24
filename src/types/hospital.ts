@@ -119,6 +119,8 @@ export interface LeaveRequest {
   employeeId: string;
   department: string;
   leaveType: LeaveType;
+  durationType?: 'full_day' | 'half_day';
+  halfDaySession?: 'Morning (First Half)' | 'Afternoon (Second Half)';
   startDate: string;
   endDate: string;
   totalDays: number;
@@ -820,4 +822,49 @@ export interface BalanceSheetStatement {
   totalLiabilitiesAndEquity: number;
   isBalanced: boolean;
   variance: number;
+}
+
+// ==========================================
+// Tally-Style Chart of Accounts & Vouchers
+// ==========================================
+
+export type AccountGroupType = 'Assets' | 'Liabilities' | 'Income' | 'Expenses' | 'Equity';
+
+export interface ChartAccount {
+  id: string;
+  code: string;
+  name: string;
+  group: AccountGroupType;
+  subGroup: string;
+  openingBalance: number;
+  openingType: 'Dr' | 'Cr';
+  isActive: boolean;
+  notes?: string;
+  createdAt: string;
+}
+
+export type VoucherType = 'journal' | 'contra' | 'receipt';
+
+export interface AccountingVoucherLine {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountCode: string;
+  entryType: 'Dr' | 'Cr';
+  amount: number;
+  memo?: string;
+}
+
+export interface AccountingVoucher {
+  id: string;
+  voucherNumber: string;
+  voucherType: VoucherType;
+  date: string; // DD-MM-YYYY
+  referenceNo?: string;
+  narration: string;
+  lines: AccountingVoucherLine[];
+  totalDebit: number;
+  totalCredit: number;
+  createdBy: string;
+  createdAt: string;
 }

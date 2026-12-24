@@ -23,6 +23,7 @@ import {
   Edit3,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
+import { useAuth } from '../../context/AuthContext';
 import { Staff, LeaveRequest, StaffPermission, PayrollRecord, UserRole, PermissionType, AttendancePrivilege } from '../../types/hospital';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
@@ -32,7 +33,15 @@ import { SearchableSelect } from '../common/SearchableSelect';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { printDocumentContent } from '../../lib/print';
 
-export type HrmSection = 'staff' | 'attendance' | 'late' | 'monthly' | 'leave_permission' | 'payroll';
+export type HrmSection =
+  | 'my_attendance'
+  | 'my_leave_permission'
+  | 'staff'
+  | 'attendance'
+  | 'late'
+  | 'monthly'
+  | 'leave_permission'
+  | 'payroll';
 
 interface HrmViewProps {
   initialSection?: HrmSection;
@@ -50,17 +59,104 @@ const parseDateToIso = (raw?: string): string => {
 
 const parseTimeToMinutes = (raw?: string | null): number | null => {
   if (!raw) return null;
-  const match = raw.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  const s = raw.trim();
+  // 24-hour HH:mm from <input type="time">
+  const m24 = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (m24) {
+    const hh = Number(m24[1]);
+    const mm = Number(m24[2]);
+    if (hh > 23 || mm > 59) return null;
+    return hh * 60 + mm;
+  }
+  const match = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
   if (!match) return null;
   let hh = Number(match[1]);
   const mm = Number(match[2]);
-  const ap = match[3]?.toUpperCase();
+  const ap = match[3].toUpperCase();
   if (ap === 'PM' && hh < 12) hh += 12;
   if (ap === 'AM' && hh === 12) hh = 0;
   return hh * 60 + mm;
 };
 
+const formatMinutes12h = (totalMins: number): string => {
+  const norm = ((totalMins % 1440) + 1440) % 1440;
+  let hh = Math.floor(norm / 60);
+  const mm = norm % 60;
+  const ap = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${ap}`;
+};
+
+const formatMinutes24h = (totalMins: number): string => {
+  const norm = ((totalMins % 1440) + 1440) % 1440;
+  const hh = Math.floor(norm / 60);
+  const mm = norm % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+};
+
+const validatePermissionShiftTime = (
+  shiftTiming: string | undefined,
+  fromRaw: string,
+  toRaw: string
+): {
+  valid: boolean;
+  error: string | null;
+  durationHours: number | null;
+  shiftLabel: string;
+} => {
+  const fallbackShift = '08:00 AM - 04:30 PM';
+  const rawShift = (shiftTiming || fallbackShift).trim();
+  const [startPart, endPart] = rawShift.split(/\s*[-–]\s*/);
+  const sStart = parseTimeToMinutes(startPart) ?? 480;
+  const sEnd = parseTimeToMinutes(endPart) ?? 990;
+  const shiftLabel = `${formatMinutes12h(sStart)} – ${formatMinutes12h(sEnd)}`;
+
+  const fMin = parseTimeToMinutes(fromRaw);
+  const tMin = parseTimeToMinutes(toRaw);
+  if (fMin === null || tMin === null) {
+    return {
+      valid: false,
+      error: 'Please select valid From and To times.',
+      durationHours: null,
+      shiftLabel,
+    };
+  }
+
+  const isOvernight = sEnd <= sStart;
+  const shiftDuration = isOvernight ? 1440 - sStart + sEnd : sEnd - sStart;
+  const offset = (mins: number) => (isOvernight && mins < sStart ? mins + 1440 - sStart : mins - sStart);
+
+  const fOff = offset(fMin);
+  const tOff = offset(tMin);
+
+  if (fOff < 0 || fOff > shiftDuration || tOff < 0 || tOff > shiftDuration) {
+    return {
+      valid: false,
+      error: `Permission time must be within your assigned shift (${shiftLabel}).`,
+      durationHours: null,
+      shiftLabel,
+    };
+  }
+  if (tOff <= fOff) {
+    return {
+      valid: false,
+      error: 'To Time must be after From Time.',
+      durationHours: null,
+      shiftLabel,
+    };
+  }
+
+  const durationHours = Math.round(((tOff - fOff) / 60) * 2) / 2;
+  return {
+    valid: true,
+    error: null,
+    durationHours: Math.max(0.5, durationHours),
+    shiftLabel,
+  };
+};
+
 export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', standalone = false }) => {
+  const { currentUser } = useAuth();
   const {
     staff,
     addStaff,
@@ -79,10 +175,22 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
     departments,
   } = useHospital();
 
-  const [activeTab, setActiveTab] = useState<'staff' | 'attendance' | 'late' | 'monthly' | 'leaves' | 'permissions' | 'payroll'>(
+  const [activeTab, setActiveTab] = useState<
+    'my_attendance' | 'my_leave_permission' | 'staff' | 'attendance' | 'late' | 'monthly' | 'leaves' | 'permissions' | 'payroll'
+  >(
     initialSection === 'leave_permission' ? 'leaves' : initialSection
   );
+  const [myPunchMode, setMyPunchMode] = useState<'inside' | 'outside'>('inside');
+  const [myPunchLocation, setMyPunchLocation] = useState('');
+  const [myPunchRemarks, setMyPunchRemarks] = useState('');
+  const [myPunchFeedback, setMyPunchFeedback] = useState<{ success: boolean; message: string } | null>(null);
+  const [myMonthFilter, setMyMonthFilter] = useState('');
+  const [myLpSubTab, setMyLpSubTab] = useState<'leaves' | 'permissions'>('leaves');
+  const [myLpStatusTab, setMyLpStatusTab] = useState<'pending' | 'completed'>('pending');
   const [leavePermSubTab, setLeavePermSubTab] = useState<'leaves' | 'permissions'>('leaves');
+  const [leaveStatusTab, setLeaveStatusTab] = useState<'pending' | 'completed'>('pending');
+  const [permStatusTab, setPermStatusTab] = useState<'pending' | 'completed'>('pending');
+  const [permTypeFilter, setPermTypeFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState('all');
   const [lateDateFilter, setLateDateFilter] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => {
@@ -182,9 +290,11 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
   const [leaveForm, setLeaveForm] = useState({
     staffId: staff[0]?.id || '',
     leaveType: 'Casual' as 'Casual' | 'Sick' | 'Privilege' | 'Emergency',
+    durationType: 'full_day' as 'full_day' | 'half_day',
+    halfDaySession: 'Morning (First Half)' as 'Morning (First Half)' | 'Afternoon (Second Half)',
     startDate: formatDate(new Date().toISOString()),
     endDate: formatDate(new Date().toISOString()),
-    totalDays: 2,
+    totalDays: 1,
     reason: '',
   });
 
@@ -193,11 +303,12 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
     staffId: staff[0]?.id || '',
     permissionType: 'Mid-Day Short Absence' as PermissionType,
     date: formatDate(new Date().toISOString()),
-    fromTime: '11:00 AM',
-    toTime: '01:00 PM',
+    fromTime: '11:00',
+    toTime: '13:00',
     durationHours: 2,
     reason: '',
   });
+  const [permShiftError, setPermShiftError] = useState<string | null>(null);
 
   // Edit Staff Attendance Privilege State
   const [editingPrivilegeStaff, setEditingPrivilegeStaff] = useState<Staff | null>(null);
@@ -255,26 +366,39 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
     const member = staff.find((s) => s.id === leaveForm.staffId);
     if (!member) return;
 
+    const isHalf = leaveForm.durationType === 'half_day';
     submitLeave({
       staffId: member.id,
       staffName: `${member.firstName} ${member.lastName}`,
       employeeId: member.employeeId,
       department: member.departmentName || 'Clinical',
       leaveType: leaveForm.leaveType,
+      durationType: leaveForm.durationType,
+      halfDaySession: isHalf ? leaveForm.halfDaySession : undefined,
       startDate: leaveForm.startDate,
-      endDate: leaveForm.endDate,
-      totalDays: Number(leaveForm.totalDays),
+      endDate: isHalf ? leaveForm.startDate : leaveForm.endDate,
+      totalDays: isHalf ? 0.5 : Math.max(1, Number(leaveForm.totalDays)),
       reason: leaveForm.reason,
     });
 
     setIsLeaveModalOpen(false);
-    setLeaveForm({ ...leaveForm, reason: '' });
+    setLeaveForm((prev) => ({ ...prev, reason: '' }));
   };
 
   const handlePermissionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const member = staff.find((s) => s.id === permForm.staffId);
     if (!member) return;
+
+    const check = validatePermissionShiftTime(member.shiftTiming, permForm.fromTime, permForm.toTime);
+    if (!check.valid) {
+      setPermShiftError(check.error);
+      return;
+    }
+    setPermShiftError(null);
+
+    const fromMin = parseTimeToMinutes(permForm.fromTime);
+    const toMin = parseTimeToMinutes(permForm.toTime);
 
     const newPerm = applyPermission({
       staffId: member.id,
@@ -283,14 +407,14 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
       department: member.departmentName || 'Clinical',
       permissionType: permForm.permissionType,
       date: permForm.date,
-      fromTime: permForm.fromTime,
-      toTime: permForm.toTime,
-      durationHours: Number(permForm.durationHours),
+      fromTime: fromMin !== null ? formatMinutes12h(fromMin) : permForm.fromTime,
+      toTime: toMin !== null ? formatMinutes12h(toMin) : permForm.toTime,
+      durationHours: check.durationHours ?? Number(permForm.durationHours),
       reason: permForm.reason,
     });
 
     setIsPermissionModalOpen(false);
-    setPermForm({ ...permForm, reason: '' });
+    setPermForm((prev) => ({ ...prev, reason: '' }));
     setSelectedGatePass(newPerm);
   };
 
@@ -429,6 +553,16 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
   };
 
   const sectionHeaderMeta: Record<HrmSection, { title: string; subtitle: string; Icon: React.ComponentType<{ className?: string }> }> = {
+    my_attendance: {
+      title: 'My Attendance',
+      subtitle: 'Clock in/out for your shift and review your personal attendance history.',
+      Icon: UserCheck2,
+    },
+    my_leave_permission: {
+      title: 'My Leave & Permission',
+      subtitle: 'Apply for leave or gate pass permission and track your approval status.',
+      Icon: Calendar,
+    },
     staff: {
       title: 'Staff Master & Licensing',
       subtitle: 'Manage staff directory, designations, shift schedules, and biometric premises privileges.',
@@ -478,11 +612,22 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(initialSection === 'leave_permission' || !standalone) && (
+          {(initialSection === 'my_leave_permission' || initialSection === 'leave_permission' || !standalone) && (
             <>
               <button
                 type="button"
-                onClick={() => setIsPermissionModalOpen(true)}
+                onClick={() => {
+                  const me =
+                    staff.find(
+                      (s) =>
+                        s.id === currentUser?.id ||
+                        (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+                    ) || staff[0];
+                  if (initialSection === 'my_leave_permission' && me) {
+                    setPermForm((prev) => ({ ...prev, staffId: me.id }));
+                  }
+                  setIsPermissionModalOpen(true);
+                }}
                 className="px-3.5 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-medium text-xs transition-colors inline-flex items-center gap-1.5"
               >
                 <KeyRound className="w-3.5 h-3.5 text-amber-600" />
@@ -490,7 +635,18 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
               </button>
               <button
                 type="button"
-                onClick={() => setIsLeaveModalOpen(true)}
+                onClick={() => {
+                  const me =
+                    staff.find(
+                      (s) =>
+                        s.id === currentUser?.id ||
+                        (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+                    ) || staff[0];
+                  if (initialSection === 'my_leave_permission' && me) {
+                    setLeaveForm((prev) => ({ ...prev, staffId: me.id }));
+                  }
+                  setIsLeaveModalOpen(true);
+                }}
                 className="px-3.5 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium text-xs transition-opacity inline-flex items-center gap-1.5"
               >
                 <Calendar className="w-3.5 h-3.5" />
@@ -530,6 +686,504 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
           )}
         </div>
       </div>
+
+      {/* Employee Self-Service: MY ATTENDANCE */}
+      {activeTab === 'my_attendance' && (() => {
+        const me =
+          staff.find(
+            (s) =>
+              s.id === currentUser?.id ||
+              (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+          ) || staff[0];
+        const todayStr = formatDate(new Date().toISOString());
+        const myRecords = attendance.filter((a) => {
+          if (!me) return false;
+          const isMine = a.staffId === me.id || (me.employeeId && a.employeeId === me.employeeId);
+          if (!isMine) return false;
+          if (myMonthFilter && !parseDateToIso(a.date).startsWith(myMonthFilter)) return false;
+          return true;
+        });
+        const todayRecord = me
+          ? attendance.find(
+              (a) =>
+                (a.staffId === me.id || (me.employeeId && a.employeeId === me.employeeId)) &&
+                a.date === todayStr
+            )
+          : undefined;
+        const presentDays = myRecords.filter((r) => r.status === 'present').length;
+        const lateDays = myRecords.filter((r) => r.status === 'late').length;
+        const leaveAbsentDays = myRecords.filter(
+          (r) => r.status === 'on_leave' || r.status === 'absent'
+        ).length;
+        const totalHours = myRecords.reduce((sum, r) => sum + (r.hoursWorked || 0), 0);
+
+        return (
+          <div className="space-y-5">
+            {/* Employee Quick Clock-In / Clock-Out Card */}
+            <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-semibold text-zinc-900 dark:text-white">
+                      {me ? `${me.firstName} ${me.lastName}` : currentUser?.fullName || 'Employee'}
+                    </h2>
+                    <Badge
+                      variant={
+                        todayRecord?.clockIn && !todayRecord?.clockOut
+                          ? 'success'
+                          : todayRecord?.clockOut
+                          ? 'info'
+                          : 'warning'
+                      }
+                      size="sm"
+                    >
+                      {todayRecord?.clockIn && !todayRecord?.clockOut
+                        ? 'Clocked In'
+                        : todayRecord?.clockOut
+                        ? 'Shift Completed'
+                        : 'Not Clocked In'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <span className="font-mono">{me?.employeeId || '—'}</span> · {me?.designation || 'Staff'} · Shift:{' '}
+                    {me?.shiftTiming || '08:00 AM - 04:30 PM'} · Policy:{' '}
+                    <span className="font-medium capitalize">
+                      {(me?.attendancePrivilege || 'inside_only').replace(/_/g, ' ')}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!todayRecord?.clockIn ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!me) return;
+                        const res = clockInStaff(
+                          me.id,
+                          myPunchMode,
+                          myPunchLocation || undefined,
+                          myPunchRemarks || undefined
+                        );
+                        setMyPunchFeedback(res);
+                        if (res.success) {
+                          setMyPunchLocation('');
+                          setMyPunchRemarks('');
+                        }
+                      }}
+                      className="px-4 py-2 rounded-md bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Clock className="w-4 h-4" />
+                      Clock In Now
+                    </button>
+                  ) : !todayRecord?.clockOut ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!me) return;
+                        clockOutStaff(me.id);
+                        setMyPunchFeedback({
+                          success: true,
+                          message: 'Successfully clocked out for today.',
+                        });
+                      }}
+                      className="px-4 py-2 rounded-md bg-gradient-to-br from-rose-500 to-rose-600 hover:opacity-90 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Clock className="w-4 h-4" />
+                      Clock Out
+                    </button>
+                  ) : (
+                    <Badge variant="success">
+                      Completed ({todayRecord.clockIn} – {todayRecord.clockOut})
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              {!todayRecord?.clockIn && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-zinc-200 dark:border-zinc-800 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Punch Location Mode
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['inside', 'outside'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setMyPunchMode(mode)}
+                          className={`px-3 py-1.5 rounded-md border font-medium capitalize transition-colors ${
+                            myPunchMode === mode
+                              ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-700 dark:text-blue-300'
+                              : 'bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+                          }`}
+                        >
+                          {mode === 'inside' ? 'Inside Hospital' : 'Outside / OD'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Location Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={myPunchLocation}
+                      onChange={(e) => setMyPunchLocation(e.target.value)}
+                      placeholder={myPunchMode === 'inside' ? 'e.g. Main Reception Biometric' : 'e.g. Camp / Branch Visit'}
+                      className="w-full px-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                      Remarks (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={myPunchRemarks}
+                      onChange={(e) => setMyPunchRemarks(e.target.value)}
+                      placeholder="Shift handover note..."
+                      className="w-full px-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {myPunchFeedback && (
+                <div
+                  className={`p-3 rounded-md border text-xs flex items-center justify-between gap-2 ${
+                    myPunchFeedback.success
+                      ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300'
+                  }`}
+                >
+                  <span>{myPunchFeedback.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMyPunchFeedback(null)}
+                    className="text-[11px] font-semibold underline"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Personal Attendance KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title="My Present Days" value={presentDays} subtitle="On-time punches" icon={CheckCircle} color="emerald" />
+              <StatCard title="My Late Days" value={lateDays} subtitle="Late arrivals" icon={AlertTriangle} color="amber" />
+              <StatCard title="Leave / Absent" value={leaveAbsentDays} subtitle="Off-duty days" icon={Calendar} color="rose" />
+              <StatCard title="Hours Worked" value={`${totalHours.toFixed(1)}h`} subtitle={`${myRecords.length} logged days`} icon={Clock} color="blue" />
+            </div>
+
+            {/* Personal Attendance History Table */}
+            <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+              <div className="px-4 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-semibold text-sm text-zinc-900 dark:text-white">
+                  My Attendance History
+                </h3>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="month"
+                    value={myMonthFilter}
+                    onChange={(e) => setMyMonthFilter(e.target.value)}
+                    aria-label="Filter my attendance by month"
+                    className="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-800 dark:text-zinc-200"
+                  />
+                  {myMonthFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setMyMonthFilter('')}
+                      className="px-2.5 py-1.5 text-xs rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300"
+                    >
+                      All
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="overflow-x-auto max-h-[480px]">
+                <table className="w-full text-left text-xs min-w-[760px]">
+                  <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                    <tr>
+                      <th className="py-3 px-3 w-12 text-center">S.No</th>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-3">Clock In</th>
+                      <th className="py-3 px-3">Clock Out</th>
+                      <th className="py-3 px-3 text-right">Hours</th>
+                      <th className="py-3 px-3 text-right">OT</th>
+                      <th className="py-3 px-4">Location</th>
+                      <th className="py-3 px-3 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {myRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-12 px-4 text-center text-zinc-500">
+                          No attendance records found for your profile.
+                        </td>
+                      </tr>
+                    ) : (
+                      myRecords.map((rec, idx) => (
+                        <tr key={rec.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                          <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3 px-4 font-medium text-zinc-900 dark:text-white whitespace-nowrap tabular-nums">
+                            {rec.date}
+                          </td>
+                          <td className="py-3 px-3 tabular-nums font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {rec.clockIn || '—'}
+                          </td>
+                          <td className="py-3 px-3 tabular-nums text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                            {rec.clockOut || '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right tabular-nums">{(rec.hoursWorked || 0).toFixed(1)}h</td>
+                          <td className="py-3 px-3 text-right tabular-nums text-zinc-500">
+                            {(rec.overtimeHours || 0).toFixed(1)}h
+                          </td>
+                          <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">
+                            {rec.punchLocationName || (rec.punchLocationMode === 'outside' ? 'Outside / OD' : 'Hospital Biometric')}
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <Badge
+                              variant={
+                                rec.status === 'present'
+                                  ? 'success'
+                                  : rec.status === 'late' || rec.status === 'half_day'
+                                  ? 'warning'
+                                  : 'danger'
+                              }
+                              size="sm"
+                            >
+                              <span className="capitalize">{rec.status.replace(/_/g, ' ')}</span>
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Employee Self-Service: MY LEAVE & PERMISSION */}
+      {activeTab === 'my_leave_permission' && (() => {
+        const me =
+          staff.find(
+            (s) =>
+              s.id === currentUser?.id ||
+              (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+          ) || staff[0];
+        const myLeaves = me
+          ? leaves.filter((l) => l.staffId === me.id || (me.employeeId && l.employeeId === me.employeeId))
+          : [];
+        const myPerms = me
+          ? permissions.filter((p) => p.staffId === me.id || (me.employeeId && p.employeeId === me.employeeId))
+          : [];
+        const myLeavesPending = myLeaves.filter((l) => l.status === 'pending');
+        const myLeavesCompleted = myLeaves.filter((l) => l.status !== 'pending');
+        const myPermsPending = myPerms.filter((p) => p.status === 'pending');
+        const myPermsCompleted = myPerms.filter((p) => p.status !== 'pending');
+
+        const shownLeaves = myLpStatusTab === 'pending' ? myLeavesPending : myLeavesCompleted;
+        const shownPerms = myLpStatusTab === 'pending' ? myPermsPending : myPermsCompleted;
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title="My Leaves Pending" value={myLeavesPending.length} subtitle="Awaiting approval" icon={Calendar} color="amber" onClick={() => { setMyLpSubTab('leaves'); setMyLpStatusTab('pending'); }} />
+              <StatCard title="My Leaves Approved" value={myLeaves.filter((l) => l.status === 'approved').length} subtitle={`${myLeavesCompleted.length} completed total`} icon={CheckCircle} color="emerald" onClick={() => { setMyLpSubTab('leaves'); setMyLpStatusTab('completed'); }} />
+              <StatCard title="My Permissions Pending" value={myPermsPending.length} subtitle="Gate pass requests" icon={KeyRound} color="blue" onClick={() => { setMyLpSubTab('permissions'); setMyLpStatusTab('pending'); }} />
+              <StatCard title="My Permissions Approved" value={myPerms.filter((p) => p.status === 'approved').length} subtitle={`${myPermsCompleted.length} completed total`} icon={FileCheck} color="indigo" onClick={() => { setMyLpSubTab('permissions'); setMyLpStatusTab('completed'); }} />
+            </div>
+
+            <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+              <div className="p-4 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-lg text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMyLpSubTab('leaves')}
+                    className={`px-3.5 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                      myLpSubTab === 'leaves'
+                        ? 'bg-white dark:bg-zinc-950 text-blue-700 dark:text-blue-300 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    My Leaves ({myLeaves.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMyLpSubTab('permissions')}
+                    className={`px-3.5 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                      myLpSubTab === 'permissions'
+                        ? 'bg-white dark:bg-zinc-950 text-blue-700 dark:text-blue-300 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    My Permissions ({myPerms.length})
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-lg text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMyLpStatusTab('pending')}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                      myLpStatusTab === 'pending'
+                        ? 'bg-white dark:bg-zinc-950 text-amber-700 dark:text-amber-400 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Pending
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 tabular-nums leading-none">
+                      {myLpSubTab === 'leaves' ? myLeavesPending.length : myPermsPending.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMyLpStatusTab('completed')}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                      myLpStatusTab === 'completed'
+                        ? 'bg-white dark:bg-zinc-950 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Completed
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 tabular-nums leading-none">
+                      {myLpSubTab === 'leaves' ? myLeavesCompleted.length : myPermsCompleted.length}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {myLpSubTab === 'leaves' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs min-w-[680px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                      <tr>
+                        <th className="py-3 px-3 w-12 text-center">S.No</th>
+                        <th className="py-3 px-4">Leave Type</th>
+                        <th className="py-3 px-4">Period &amp; Days</th>
+                        <th className="py-3 px-4">Reason</th>
+                        <th className="py-3 px-4 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {shownLeaves.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-12 px-4 text-center text-zinc-500">
+                            No {myLpStatusTab} leave requests found.
+                          </td>
+                        </tr>
+                      ) : (
+                        shownLeaves.map((leave, idx) => (
+                          <tr key={leave.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                            <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                            <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-white">{leave.leaveType} Leave</td>
+                            <td className="py-3 px-4 tabular-nums">
+                              <div>
+                                {formatDate(leave.startDate)}
+                                {leave.durationType === 'half_day' ? '' : ` – ${formatDate(leave.endDate)}`}{' '}
+                                <span className="text-zinc-500">
+                                  ({leave.totalDays} {leave.totalDays === 0.5 || leave.totalDays === 1 ? 'day' : 'days'})
+                                </span>
+                              </div>
+                              <span
+                                className={`inline-block mt-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                                  leave.durationType === 'half_day'
+                                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                                }`}
+                              >
+                                {leave.durationType === 'half_day'
+                                  ? `Half Day${leave.halfDaySession ? ` · ${leave.halfDaySession}` : ''}`
+                                  : 'Full Day'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{leave.reason}</td>
+                            <td className="py-3 px-4 text-center">
+                              <Badge
+                                variant={leave.status === 'approved' ? 'success' : leave.status === 'rejected' ? 'danger' : 'warning'}
+                                size="sm"
+                              >
+                                <span className="capitalize">{leave.status}</span>
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs min-w-[740px]">
+                    <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
+                      <tr>
+                        <th className="py-3 px-3 w-12 text-center">S.No</th>
+                        <th className="py-3 px-4">Gate Pass #</th>
+                        <th className="py-3 px-4">Type &amp; Reason</th>
+                        <th className="py-3 px-4">Date &amp; Time Slot</th>
+                        <th className="py-3 px-3 text-center">Status</th>
+                        <th className="py-3 px-4 text-right">Pass</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {shownPerms.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-12 px-4 text-center text-zinc-500">
+                            No {myLpStatusTab} permission requests found.
+                          </td>
+                        </tr>
+                      ) : (
+                        shownPerms.map((perm, idx) => (
+                          <tr key={perm.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                            <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                            <td className="py-3 px-4 font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                              {perm.gatePassNo}
+                            </td>
+                            <td className="py-3 px-4">
+                              <p className="font-medium text-zinc-900 dark:text-white">{perm.permissionType}</p>
+                              <p className="text-[11px] text-zinc-500">{perm.reason}</p>
+                            </td>
+                            <td className="py-3 px-4 tabular-nums whitespace-nowrap">
+                              {formatDate(perm.date)} · {perm.fromTime} – {perm.toTime} ({perm.durationHours}h)
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <Badge
+                                variant={perm.status === 'approved' ? 'success' : perm.status === 'rejected' ? 'danger' : 'warning'}
+                                size="sm"
+                              >
+                                <span className="capitalize">{perm.status}</span>
+                              </Badge>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              {perm.status !== 'pending' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedGatePass(perm)}
+                                  className="px-2.5 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 text-xs font-medium inline-flex items-center gap-1"
+                                >
+                                  <Printer className="w-3.5 h-3.5 text-blue-600" /> Gate Pass
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-zinc-400">Pending</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Combined Leave & Permission Segmented Switch */}
       {initialSection === 'leave_permission' && (
@@ -1217,200 +1871,442 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
       )}
 
       {/* Tab 3: Leaves Management */}
-      {activeTab === 'leaves' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="font-bold text-slate-800 text-sm">Staff Leave Applications & Approval Workflow</h3>
+      {activeTab === 'leaves' && (() => {
+        const pendingLeaves = leaves.filter((l) => l.status === 'pending');
+        const completedLeaves = leaves.filter((l) => l.status !== 'pending');
+        const displayedLeaves = leaveStatusTab === 'pending' ? pendingLeaves : completedLeaves;
+
+        return (
+        <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+          <div className="p-4 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="font-semibold text-zinc-900 dark:text-white text-sm">
+                Staff Leave Applications
+              </h3>
+              <div className="inline-flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setLeaveStatusTab('pending')}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                    leaveStatusTab === 'pending'
+                      ? 'bg-white dark:bg-zinc-950 text-amber-700 dark:text-amber-400 shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  Pending
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 tabular-nums leading-none">
+                    {pendingLeaves.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLeaveStatusTab('completed')}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                    leaveStatusTab === 'completed'
+                      ? 'bg-white dark:bg-zinc-950 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  Completed
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 tabular-nums leading-none">
+                    {completedLeaves.length}
+                  </span>
+                </button>
+              </div>
+            </div>
             <button
+              type="button"
               onClick={() => setIsLeaveModalOpen(true)}
-              className="px-3 py-1.5 bg-sky-600 text-white rounded-lg text-xs font-semibold hover:bg-sky-500"
+              className="px-3.5 py-1.5 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white rounded-md text-xs font-medium inline-flex items-center gap-1.5"
             >
-              + Submit Leave
+              <PlusCircle className="w-3.5 h-3.5" /> Submit Leave
             </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[700px]">
-            <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
+          <div className="overflow-x-auto max-h-[540px]">
+            <table className="w-full text-left text-xs min-w-[780px]">
+            <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
               <tr>
+                <th className="py-3 px-3 w-12 text-center">S.No</th>
                 <th className="py-3 px-4">Applicant</th>
                 <th className="py-3 px-4">Leave Type</th>
-                <th className="py-3 px-4">Period & Duration (DD-MM-YYYY)</th>
+                <th className="py-3 px-4">Period &amp; Duration</th>
                 <th className="py-3 px-4">Stated Reason</th>
                 <th className="py-3 px-4">Approval Status</th>
                 <th className="py-3 px-4 text-right">HR Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {leaves.map((leave) => (
-                <tr key={leave.id} className="hover:bg-slate-50">
-                  <td className="py-3 px-4 font-bold text-slate-900">
-                    {leave.staffName}
-                    <span className="text-[10px] text-slate-400 font-mono block font-normal">
-                      {leave.employeeId} • {leave.department}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-slate-700">{leave.leaveType} Leave</td>
-                  <td className="py-3 px-4">
-                    <span className="font-medium text-slate-800">
-                      {formatDate(leave.startDate)} to {formatDate(leave.endDate)}
-                    </span>
-                    <span className="text-[10px] text-slate-400 block font-semibold">
-                      ({leave.totalDays} Days)
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-slate-600 max-w-xs">{leave.reason}</td>
-                  <td className="py-3 px-4">
-                    <Badge
-                      variant={
-                        leave.status === 'approved'
-                          ? 'success'
-                          : leave.status === 'rejected'
-                          ? 'danger'
-                          : 'warning'
-                      }
-                      size="sm"
-                    >
-                      {leave.status}
-                    </Badge>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    {leave.status === 'pending' ? (
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => updateLeaveStatus(leave.id, 'approved')}
-                          className="px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold border border-emerald-200 text-xs flex items-center gap-1"
-                        >
-                          <CheckCircle className="w-3.5 h-3.5" /> Approve
-                        </button>
-                        <button
-                          onClick={() => updateLeaveStatus(leave.id, 'rejected')}
-                          className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold border border-rose-200 text-xs flex items-center gap-1"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[11px] text-slate-400 italic">Action Completed</span>
-                    )}
+            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {displayedLeaves.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 px-4 text-center text-zinc-500">
+                    No {leaveStatusTab} leave applications found.
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 4: Staff Permissions & Gate Pass (NEW!) */}
-      {activeTab === 'permissions' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-amber-600" />
-                Staff Permission Requests & Hospital Security Gate Pass
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Apply for Short Absence, Late Arrival, Early Leaving, or Official On-Duty (OD) movement.
-              </p>
-            </div>
-            <button
-              onClick={() => setIsPermissionModalOpen(true)}
-              className="px-3.5 py-2 bg-amber-600 text-white rounded-xl text-xs font-semibold hover:bg-amber-500 shadow-xs flex items-center gap-1.5"
-            >
-              <PlusCircle className="w-4 h-4" /> Apply Permission / Gate Pass
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[700px]">
-            <thead className="bg-slate-50/50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[11px]">
-              <tr>
-                <th className="py-3 px-4">Gate Pass #</th>
-                <th className="py-3 px-4">Staff Name & ID</th>
-                <th className="py-3 px-4">Permission Type</th>
-                <th className="py-3 px-4">Date & Time Slot (DD-MM-YYYY)</th>
-                <th className="py-3 px-4">Duration</th>
-                <th className="py-3 px-4">Reason</th>
-                <th className="py-3 px-4">Approval Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {permissions.map((perm) => (
-                <tr key={perm.id} className="hover:bg-slate-50">
-                  <td className="py-3 px-4 font-mono font-bold text-sky-700">
-                    {perm.gatePassNo}
-                    <span className="text-[10px] text-slate-400 font-sans block font-normal">
-                      Applied: {formatDate(perm.appliedOn)}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 font-bold text-slate-900">
-                    {perm.staffName}
-                    <span className="text-[10px] text-slate-400 font-mono block font-normal">
-                      {perm.employeeId} • {perm.department}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className="font-semibold text-slate-800">{perm.permissionType}</span>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className="font-medium text-slate-800">{formatDate(perm.date)}</span>
-                    <span className="text-[10px] text-slate-500 block">
-                      {perm.fromTime} to {perm.toTime}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 font-semibold text-slate-800">{perm.durationHours} hrs</td>
-                  <td className="py-3 px-4 text-slate-600 max-w-xs">{perm.reason}</td>
-                  <td className="py-3 px-4">
-                    <Badge
-                      variant={
-                        perm.status === 'approved'
-                          ? 'success'
-                          : perm.status === 'rejected'
-                          ? 'danger'
-                          : 'warning'
-                      }
-                      size="sm"
-                    >
-                      {perm.status}
-                    </Badge>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {perm.status === 'pending' ? (
-                        <>
+              ) : (
+                displayedLeaves.map((leave, idx) => (
+                  <tr key={leave.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                    <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                    <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-white">
+                      {leave.staffName}
+                      <span className="text-[10px] text-zinc-500 font-mono block font-normal">
+                        {leave.employeeId} • {leave.department}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 font-medium text-zinc-700 dark:text-zinc-300">{leave.leaveType} Leave</td>
+                    <td className="py-3 px-4 tabular-nums">
+                      <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                        {formatDate(leave.startDate)}
+                        {leave.durationType === 'half_day' ? '' : ` to ${formatDate(leave.endDate)}`}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span className="text-[10px] text-zinc-500 font-semibold">
+                          ({leave.totalDays} {leave.totalDays === 0.5 || leave.totalDays === 1 ? 'Day' : 'Days'})
+                        </span>
+                        <span
+                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                            leave.durationType === 'half_day'
+                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                          }`}
+                        >
+                          {leave.durationType === 'half_day'
+                            ? `Half Day${leave.halfDaySession ? ` · ${leave.halfDaySession}` : ''}`
+                            : 'Full Day'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 max-w-xs">{leave.reason}</td>
+                    <td className="py-3 px-4">
+                      <Badge
+                        variant={
+                          leave.status === 'approved'
+                            ? 'success'
+                            : leave.status === 'rejected'
+                            ? 'danger'
+                            : 'warning'
+                        }
+                        size="sm"
+                      >
+                        {leave.status}
+                      </Badge>
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {leave.status === 'pending' ? (
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => updatePermissionStatus(perm.id, 'approved')}
-                            className="px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold border border-emerald-200 text-xs flex items-center gap-1"
+                            type="button"
+                            onClick={() => updateLeaveStatus(leave.id, 'approved')}
+                            className="px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold border border-emerald-200 text-xs inline-flex items-center gap-1"
                           >
                             <CheckCircle className="w-3.5 h-3.5" /> Approve
                           </button>
                           <button
-                            onClick={() => updatePermissionStatus(perm.id, 'rejected')}
-                            className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold border border-rose-200 text-xs flex items-center gap-1"
+                            type="button"
+                            onClick={() => updateLeaveStatus(leave.id, 'rejected')}
+                            className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold border border-rose-200 text-xs inline-flex items-center gap-1"
                           >
                             <XCircle className="w-3.5 h-3.5" /> Reject
                           </button>
-                        </>
+                        </div>
                       ) : (
-                        <button
-                          onClick={() => setSelectedGatePass(perm)}
-                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1"
-                        >
-                          <Printer className="w-3.5 h-3.5" /> Print Gate Pass
-                        </button>
+                        <span className="text-[11px] text-zinc-400 italic">Completed</span>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
           </div>
         </div>
-      )}
+        );
+      })()}
+
+      {/* Tab 4: Staff Permissions & Gate Pass */}
+      {activeTab === 'permissions' && (() => {
+        const pendingPerms = permissions.filter((p) => p.status === 'pending');
+        const approvedPerms = permissions.filter((p) => p.status === 'approved');
+        const rejectedPerms = permissions.filter((p) => p.status === 'rejected');
+        const completedPerms = permissions.filter((p) => p.status !== 'pending');
+        const permTypes = Array.from(new Set(permissions.map((p) => p.permissionType).filter(Boolean))).sort();
+
+        const q = searchTerm.trim().toLowerCase();
+        const basePerms = permStatusTab === 'pending' ? pendingPerms : completedPerms;
+        const displayedPerms = basePerms.filter((p) => {
+          const matchType = permTypeFilter === 'all' || p.permissionType === permTypeFilter;
+          const matchQ =
+            !q ||
+            (p.staffName || '').toLowerCase().includes(q) ||
+            (p.employeeId || '').toLowerCase().includes(q) ||
+            (p.department || '').toLowerCase().includes(q) ||
+            (p.gatePassNo || '').toLowerCase().includes(q) ||
+            (p.reason || '').toLowerCase().includes(q);
+          return matchType && matchQ;
+        });
+
+        const getInitials = (name: string) =>
+          (name || 'S')
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((w) => w[0]?.toUpperCase() || '')
+            .join('');
+
+        return (
+        <div className="space-y-4">
+          {/* KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Total Permissions"
+              value={permissions.length}
+              subtitle="All gate pass requests"
+              icon={KeyRound}
+              color="blue"
+            />
+            <StatCard
+              title="Pending Approval"
+              value={pendingPerms.length}
+              subtitle="Awaiting HR decision"
+              icon={Clock}
+              color="amber"
+              onClick={() => setPermStatusTab('pending')}
+            />
+            <StatCard
+              title="Approved"
+              value={approvedPerms.length}
+              subtitle="Gate pass ready to print"
+              icon={CheckCircle}
+              color="emerald"
+              onClick={() => setPermStatusTab('completed')}
+            />
+            <StatCard
+              title="Rejected"
+              value={rejectedPerms.length}
+              subtitle="Declined requests"
+              icon={XCircle}
+              color="rose"
+              onClick={() => setPermStatusTab('completed')}
+            />
+          </div>
+
+          {/* Filter & Tabs Toolbar */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-800">
+              <div className="inline-flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPermStatusTab('pending')}
+                  className={`px-3.5 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                    permStatusTab === 'pending'
+                      ? 'bg-white dark:bg-zinc-800 text-amber-700 dark:text-amber-400 shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  Pending
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 tabular-nums leading-none">
+                    {pendingPerms.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPermStatusTab('completed')}
+                  className={`px-3.5 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                    permStatusTab === 'completed'
+                      ? 'bg-white dark:bg-zinc-800 text-emerald-700 dark:text-emerald-400 shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  Completed
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 tabular-nums leading-none">
+                    {completedPerms.length}
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsPermissionModalOpen(true)}
+                className="px-4 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white rounded-md text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                Apply Permission / Gate Pass
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+              <div className="relative sm:col-span-6">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search staff name, EMP ID, gate pass # or reason..."
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <SearchableSelect
+                  value={permTypeFilter}
+                  onChange={setPermTypeFilter}
+                  placeholder="All Permission Types"
+                  searchPlaceholder="Search type..."
+                  buttonClassName="py-2 px-3 text-xs"
+                  options={[
+                    { value: 'all', label: 'All Permission Types' },
+                    ...permTypes.map((t) => ({ value: t, label: t })),
+                  ]}
+                />
+              </div>
+              <div className="sm:col-span-2 flex justify-end">
+                {(permTypeFilter !== 'all' || searchTerm.trim()) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPermTypeFilter('all');
+                      setSearchTerm('');
+                    }}
+                    className="w-full sm:w-auto px-3 py-2 text-xs font-medium text-zinc-600 dark:text-zinc-300 border border-zinc-300 dark:border-zinc-700 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    Reset
+                  </button>
+                ) : (
+                  <span className="text-xs text-zinc-500 tabular-nums">
+                    {displayedPerms.length} shown
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Permissions List Table */}
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-x-auto max-h-[540px]">
+              <table className="w-full text-left text-xs min-w-[920px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px] tracking-wide">
+                  <tr>
+                    <th className="py-3 px-3 w-12 text-center">S.No</th>
+                    <th className="py-3 px-4">Gate Pass</th>
+                    <th className="py-3 px-4">Employee</th>
+                    <th className="py-3 px-4">Type &amp; Reason</th>
+                    <th className="py-3 px-4">Date &amp; Time Slot</th>
+                    <th className="py-3 px-3 text-center">Duration</th>
+                    <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {displayedPerms.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-14 px-4 text-center">
+                        <KeyRound className="w-7 h-7 text-zinc-300 dark:text-zinc-600 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                          No {permStatusTab} permission requests found
+                        </p>
+                        <p className="text-xs text-zinc-500 mt-0.5">
+                          Try clearing filters or apply a new permission / gate pass.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    displayedPerms.map((perm, idx) => (
+                      <tr key={perm.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors">
+                        <td className="py-3.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-mono font-semibold text-blue-700 dark:text-blue-300 text-[11px]">
+                            <KeyRound className="w-3 h-3" />
+                            {perm.gatePassNo}
+                          </span>
+                          <span className="block text-[10px] text-zinc-500 mt-1 tabular-nums">
+                            Applied {formatDate(perm.appliedOn)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 shrink-0">
+                              {getInitials(perm.staffName)}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-zinc-900 dark:text-white truncate">{perm.staffName}</p>
+                              <p className="text-[10px] text-zinc-500 truncate">
+                                <span className="font-mono">{perm.employeeId}</span> · {perm.department}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 max-w-[260px]">
+                          <p className="font-medium text-zinc-900 dark:text-zinc-100">{perm.permissionType}</p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5" title={perm.reason}>
+                            {perm.reason}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                          <p className="font-medium text-zinc-800 dark:text-zinc-200">{formatDate(perm.date)}</p>
+                          <p className="text-[11px] text-zinc-500 mt-0.5 inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-zinc-400" />
+                            {perm.fromTime} – {perm.toTime}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <span className="inline-block px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 font-semibold text-zinc-800 dark:text-zinc-200 tabular-nums text-[11px]">
+                            {perm.durationHours} hrs
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <Badge
+                            variant={
+                              perm.status === 'approved'
+                                ? 'success'
+                                : perm.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                            }
+                            size="sm"
+                          >
+                            <span className="capitalize">{perm.status}</span>
+                          </Badge>
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {perm.status === 'pending' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => updatePermissionStatus(perm.id, 'approved')}
+                                  className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-[11px] inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <CheckCircle className="w-3.5 h-3.5" /> Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updatePermissionStatus(perm.id, 'rejected')}
+                                  className="px-2.5 py-1.5 rounded-md bg-white dark:bg-zinc-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 font-medium text-[11px] inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" /> Reject
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedGatePass(perm)}
+                                className="px-2.5 py-1.5 rounded-md bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium text-[11px] inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <Printer className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                                Gate Pass
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
 
       {/* Tab 5: Payroll & Payslips */}
       {activeTab === 'payroll' && (() => {
@@ -1817,16 +2713,16 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
         isOpen={isLeaveModalOpen}
         onClose={() => setIsLeaveModalOpen(false)}
         title="Submit Staff Leave Application"
-        subtitle="Route to HR manager for review, roster balancing, and approval."
+        subtitle="Select Full Day or Half Day leave and route to HR for approval."
         maxWidth="md"
       >
         <form onSubmit={handleLeaveSubmit} className="space-y-4 text-xs">
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Staff Member *</label>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Staff Member *</label>
             <select
               value={leaveForm.staffId}
               onChange={(e) => setLeaveForm({ ...leaveForm, staffId: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-500"
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             >
               {staff.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -1836,13 +2732,50 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
             </select>
           </div>
 
+          {/* Full Day vs Half Day Toggle */}
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+              Leave Duration Type *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                { id: 'full_day', label: 'Full Day', sub: '1 or more days' },
+                { id: 'half_day', label: 'Half Day', sub: '0.5 day (session)' },
+              ] as const).map((opt) => {
+                const active = leaveForm.durationType === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      setLeaveForm((prev) => ({
+                        ...prev,
+                        durationType: opt.id,
+                        totalDays: opt.id === 'half_day' ? 0.5 : prev.totalDays < 1 ? 1 : prev.totalDays,
+                        endDate: opt.id === 'half_day' ? prev.startDate : prev.endDate,
+                      }))
+                    }
+                    className={`p-2.5 rounded-md border text-left transition-colors ${
+                      active
+                        ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500'
+                        : 'bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <p className="font-semibold text-xs">{opt.label}</p>
+                    <p className="text-[10px] opacity-75">{opt.sub}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Leave Category *</label>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Leave Category *</label>
               <select
                 value={leaveForm.leaveType}
                 onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value as any })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-500"
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >
                 <option value="Casual">Casual Leave (CL)</option>
                 <option value="Sick">Sick Leave (SL)</option>
@@ -1850,83 +2783,175 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                 <option value="Emergency">Emergency Leave</option>
               </select>
             </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Total Days *</label>
-              <input
-                type="number"
-                min="1"
-                required
-                value={leaveForm.totalDays}
-                onChange={(e) => setLeaveForm({ ...leaveForm, totalDays: Number(e.target.value) })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-500"
-              />
-            </div>
+            {leaveForm.durationType === 'half_day' ? (
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Half Day Session *</label>
+                <select
+                  value={leaveForm.halfDaySession}
+                  onChange={(e) =>
+                    setLeaveForm({
+                      ...leaveForm,
+                      halfDaySession: e.target.value as 'Morning (First Half)' | 'Afternoon (Second Half)',
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                >
+                  <option value="Morning (First Half)">Morning (First Half)</option>
+                  <option value="Afternoon (Second Half)">Afternoon (Second Half)</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Total Days *</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  value={leaveForm.totalDays}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, totalDays: Number(e.target.value) })}
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md tabular-nums focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={leaveForm.durationType === 'half_day' ? '' : 'grid grid-cols-2 gap-3'}>
             <div>
               <DatePicker
-                label="Start Date (DD-MM-YYYY)"
+                label={leaveForm.durationType === 'half_day' ? 'Leave Date (DD-MM-YYYY)' : 'Start Date (DD-MM-YYYY)'}
                 required
                 value={leaveForm.startDate}
-                onChange={(val) => setLeaveForm({ ...leaveForm, startDate: val })}
+                onChange={(val) =>
+                  setLeaveForm((prev) => ({
+                    ...prev,
+                    startDate: val,
+                    endDate: prev.durationType === 'half_day' ? val : prev.endDate,
+                  }))
+                }
               />
             </div>
-            <div>
-              <DatePicker
-                label="End Date (DD-MM-YYYY)"
-                required
-                value={leaveForm.endDate}
-                onChange={(val) => setLeaveForm({ ...leaveForm, endDate: val })}
-              />
-            </div>
+            {leaveForm.durationType !== 'half_day' && (
+              <div>
+                <DatePicker
+                  label="End Date (DD-MM-YYYY)"
+                  required
+                  value={leaveForm.endDate}
+                  onChange={(val) => setLeaveForm({ ...leaveForm, endDate: val })}
+                />
+              </div>
+            )}
           </div>
 
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Reason for Leave *</label>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Reason for Leave *</label>
             <textarea
               required
               rows={3}
               value={leaveForm.reason}
               onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
               placeholder="Provide reason for absence..."
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-500"
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setIsLeaveModalOpen(false)}
-              className="px-4 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 hover:bg-slate-50"
+              className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg shadow-sm"
+              className="px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium rounded-md"
             >
-              Submit Application
+              Submit {leaveForm.durationType === 'half_day' ? 'Half Day (0.5d)' : 'Leave'} Application
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Apply Permission / Gate Pass Modal (NEW!) */}
+      {/* Apply Permission / Gate Pass Modal (12-hour AM/PM picker & responsive layout) */}
       <Modal
         isOpen={isPermissionModalOpen}
-        onClose={() => setIsPermissionModalOpen(false)}
+        onClose={() => {
+          setIsPermissionModalOpen(false);
+          setPermShiftError(null);
+        }}
         title="Apply Staff Duty Permission & Gate Pass"
-        subtitle="For Short Leave, Late Arrival, Early Exit, or On-Duty (OD) hospital movement."
-        maxWidth="md"
+        subtitle="Permission times must fall inside the employee's assigned shift schedule."
+        maxWidth="lg"
       >
+        {(() => {
+          const selectedEmp = staff.find((s) => s.id === permForm.staffId);
+          const shiftCheck = validatePermissionShiftTime(
+            selectedEmp?.shiftTiming,
+            permForm.fromTime,
+            permForm.toTime
+          );
+
+          const split24h = (hhmm: string) => {
+            const total = parseTimeToMinutes(hhmm) ?? 540;
+            const h24 = Math.floor(total / 60) % 24;
+            const min = total % 60;
+            const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
+            const h12 = h24 % 12 || 12;
+            return { h12, min, period };
+          };
+
+          const build24h = (h12: number, min: number, period: 'AM' | 'PM') => {
+            let h24 = h12 % 12;
+            if (period === 'PM') h24 += 12;
+            return `${String(h24).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+          };
+
+          const updateTimeField = (field: 'fromTime' | 'toTime', h12: number, min: number, period: 'AM' | 'PM') => {
+            const nextVal = build24h(h12, min, period);
+            const nextFrom = field === 'fromTime' ? nextVal : permForm.fromTime;
+            const nextTo = field === 'toTime' ? nextVal : permForm.toTime;
+            const c = validatePermissionShiftTime(selectedEmp?.shiftTiming, nextFrom, nextTo);
+            setPermForm((prev) => ({
+              ...prev,
+              [field]: nextVal,
+              durationHours: c.durationHours ?? prev.durationHours,
+            }));
+            setPermShiftError(c.error);
+          };
+
+          const fromParts = split24h(permForm.fromTime);
+          const toParts = split24h(permForm.toTime);
+          const fromDisplay = formatMinutes12h(parseTimeToMinutes(permForm.fromTime) ?? 660);
+          const toDisplay = formatMinutes12h(parseTimeToMinutes(permForm.toTime) ?? 780);
+          const minuteChoices = [0, 15, 30, 45];
+          const fromMinutes = minuteChoices.includes(fromParts.min) ? minuteChoices : [...minuteChoices, fromParts.min].sort((a, b) => a - b);
+          const toMinutes = minuteChoices.includes(toParts.min) ? minuteChoices : [...minuteChoices, toParts.min].sort((a, b) => a - b);
+
+          return (
         <form onSubmit={handlePermissionSubmit} className="space-y-4 text-xs">
+          {/* Staff Member + Assigned Shift Window */}
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Staff Member *</label>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Staff Member *</label>
             <select
               value={permForm.staffId}
-              onChange={(e) => setPermForm({ ...permForm, staffId: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-amber-500 font-medium"
+              onChange={(e) => {
+                const nextStaff = staff.find((s) => s.id === e.target.value);
+                const nextShift = nextStaff?.shiftTiming || '08:00 AM - 04:30 PM';
+                const [sp] = nextShift.split(/\s*[-–]\s*/);
+                const startM = parseTimeToMinutes(sp) ?? 480;
+                const defaultFrom = formatMinutes24h(startM + 120);
+                const defaultTo = formatMinutes24h(startM + 240);
+                setPermForm((prev) => ({
+                  ...prev,
+                  staffId: e.target.value,
+                  fromTime: defaultFrom,
+                  toTime: defaultTo,
+                  durationHours: 2,
+                }));
+                setPermShiftError(null);
+              }}
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-medium"
             >
               {staff.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -1934,24 +2959,32 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                 </option>
               ))}
             </select>
+
+            <div className="mt-2 px-3 py-2 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-blue-800 dark:text-blue-300 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                Assigned Shift Window:
+              </span>
+              <strong className="tabular-nums">{shiftCheck.shiftLabel}</strong>
+            </div>
           </div>
 
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Permission Category *</label>
-            <select
-              value={permForm.permissionType}
-              onChange={(e) => setPermForm({ ...permForm, permissionType: e.target.value as any })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-amber-500 font-medium"
-            >
-              <option value="Mid-Day Short Absence">Mid-Day Short Absence (Max 2-3 hrs)</option>
-              <option value="Late Coming">Late Arrival Permission</option>
-              <option value="Early Departure">Early Departure Permission</option>
-              <option value="Official On-Duty (OD)">Official On-Duty (OD) Visit</option>
-              <option value="Personal Emergency">Personal Emergency Duty Leave</option>
-            </select>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
+          {/* Responsive Category + Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Permission Category *</label>
+              <select
+                value={permForm.permissionType}
+                onChange={(e) => setPermForm({ ...permForm, permissionType: e.target.value as any })}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-medium"
+              >
+                <option value="Mid-Day Short Absence">Mid-Day Short Absence (Max 2-3 hrs)</option>
+                <option value="Late Coming">Late Arrival Permission</option>
+                <option value="Early Departure">Early Departure Permission</option>
+                <option value="Official On-Duty (OD)">Official On-Duty (OD) Visit</option>
+                <option value="Personal Emergency">Personal Emergency Duty Leave</option>
+              </select>
+            </div>
             <div>
               <DatePicker
                 label="Date (DD-MM-YYYY)"
@@ -1960,71 +2993,172 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                 onChange={(val) => setPermForm({ ...permForm, date: val })}
               />
             </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">From Time *</label>
-              <input
-                type="text"
-                placeholder="10:30 AM"
-                required
-                value={permForm.fromTime}
-                onChange={(e) => setPermForm({ ...permForm, fromTime: e.target.value })}
-                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
-              />
+          </div>
+
+          {/* Responsive 12-Hour AM / PM Time Pickers */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* From Time */}
+            <div
+              className={`p-3 rounded-lg border space-y-2 ${
+                !shiftCheck.valid
+                  ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-900'
+                  : 'bg-zinc-50/80 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">From Time *</label>
+                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                  {fromDisplay}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="From hour"
+                  value={fromParts.h12}
+                  onChange={(e) => updateTimeField('fromTime', Number(e.target.value), fromParts.min, fromParts.period)}
+                  className="flex-1 min-w-0 px-2 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs font-medium tabular-nums focus:outline-none focus:border-blue-500"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((h) => (
+                    <option key={h} value={h}>{String(h).padStart(2, '0')}</option>
+                  ))}
+                </select>
+                <span className="font-bold text-zinc-400">:</span>
+                <select
+                  aria-label="From minute"
+                  value={fromParts.min}
+                  onChange={(e) => updateTimeField('fromTime', fromParts.h12, Number(e.target.value), fromParts.period)}
+                  className="flex-1 min-w-0 px-2 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs font-medium tabular-nums focus:outline-none focus:border-blue-500"
+                >
+                  {fromMinutes.map((m) => (
+                    <option key={m} value={m}>{String(m).padStart(2, '0')}</option>
+                  ))}
+                </select>
+                <div className="inline-flex rounded-md border border-zinc-300 dark:border-zinc-700 overflow-hidden shrink-0">
+                  {(['AM', 'PM'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => updateTimeField('fromTime', fromParts.h12, fromParts.min, p)}
+                      className={`px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                        fromParts.period === p
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">To Time *</label>
-              <input
-                type="text"
-                placeholder="12:30 PM"
-                required
-                value={permForm.toTime}
-                onChange={(e) => setPermForm({ ...permForm, toTime: e.target.value })}
-                className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"
-              />
+
+            {/* To Time */}
+            <div
+              className={`p-3 rounded-lg border space-y-2 ${
+                !shiftCheck.valid
+                  ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-900'
+                  : 'bg-zinc-50/80 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">To Time *</label>
+                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                  {toDisplay}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="To hour"
+                  value={toParts.h12}
+                  onChange={(e) => updateTimeField('toTime', Number(e.target.value), toParts.min, toParts.period)}
+                  className="flex-1 min-w-0 px-2 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs font-medium tabular-nums focus:outline-none focus:border-blue-500"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((h) => (
+                    <option key={h} value={h}>{String(h).padStart(2, '0')}</option>
+                  ))}
+                </select>
+                <span className="font-bold text-zinc-400">:</span>
+                <select
+                  aria-label="To minute"
+                  value={toParts.min}
+                  onChange={(e) => updateTimeField('toTime', toParts.h12, Number(e.target.value), toParts.period)}
+                  className="flex-1 min-w-0 px-2 py-2 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs font-medium tabular-nums focus:outline-none focus:border-blue-500"
+                >
+                  {toMinutes.map((m) => (
+                    <option key={m} value={m}>{String(m).padStart(2, '0')}</option>
+                  ))}
+                </select>
+                <div className="inline-flex rounded-md border border-zinc-300 dark:border-zinc-700 overflow-hidden shrink-0">
+                  {(['AM', 'PM'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => updateTimeField('toTime', toParts.h12, toParts.min, p)}
+                      className={`px-2.5 py-2 text-[11px] font-semibold transition-colors ${
+                        toParts.period === p
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Total Duration (Hours) *</label>
-            <input
-              type="number"
-              min="0.5"
-              step="0.5"
-              required
-              value={permForm.durationHours}
-              onChange={(e) => setPermForm({ ...permForm, durationHours: Number(e.target.value) })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-amber-500 font-bold"
-            />
-          </div>
+          {/* Live Selected Range & Duration Summary Bar */}
+          {shiftCheck.valid ? (
+            <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-emerald-800 dark:text-emerald-300 font-medium tabular-nums">
+                Selected Slot: <strong>{fromDisplay} – {toDisplay}</strong>
+              </span>
+              <Badge variant="success" size="sm">
+                Duration: {shiftCheck.durationHours ?? permForm.durationHours} hrs
+              </Badge>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-[11px] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{permShiftError || shiftCheck.error}</span>
+            </div>
+          )}
 
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">Detailed Reason for Permission *</label>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Detailed Reason for Permission *</label>
             <textarea
               required
               rows={3}
               value={permForm.reason}
               onChange={(e) => setPermForm({ ...permForm, reason: e.target.value })}
               placeholder="State reason (e.g. Bank official visit, IMA meeting, urgent family duty)..."
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-amber-500"
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <button
               type="button"
-              onClick={() => setIsPermissionModalOpen(false)}
-              className="px-4 py-2 border border-slate-200 rounded-lg font-semibold text-slate-600 hover:bg-slate-50"
+              onClick={() => {
+                setIsPermissionModalOpen(false);
+                setPermShiftError(null);
+              }}
+              className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-lg shadow-sm"
+              disabled={!shiftCheck.valid}
+              className="w-full sm:w-auto px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium rounded-md"
             >
-              Generate Permission & Gate Pass
+              Generate Permission &amp; Gate Pass
             </button>
           </div>
         </form>
+          );
+        })()}
       </Modal>
 
       {/* Printable Hospital Gate Pass / Permission Slip */}

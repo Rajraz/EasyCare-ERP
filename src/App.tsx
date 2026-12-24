@@ -20,6 +20,7 @@ import { PharmacyProcurementView } from './components/pharmacy/PharmacyProcureme
 import { LaboratoryView } from './components/laboratory/LaboratoryView';
 import { BillingView } from './components/billing/BillingView';
 import { FinanceView } from './components/finance/FinanceView';
+import { AccountingVouchersView, AccountingSection } from './components/finance/AccountingVouchersView';
 import { ReportsView, ReportSection } from './components/reports/ReportsView';
 import { OperationsView } from './components/operations/OperationsView';
 import { MastersView } from './components/masters/MastersView';
@@ -108,6 +109,16 @@ const AppContent: React.FC = () => {
       : activeModule === 'finance_balance_sheet'
       ? 'balance_sheet'
       : null;
+  const accountingSection: AccountingSection | null =
+    activeModule === 'finance_coa'
+      ? 'coa'
+      : activeModule === 'finance_journal'
+      ? 'journal'
+      : activeModule === 'finance_contra'
+      ? 'contra'
+      : activeModule === 'finance_receipt'
+      ? 'receipt'
+      : null;
   const reportSection: ReportSection | null =
     activeModule === 'reports_stock'
       ? 'stock'
@@ -117,7 +128,11 @@ const AppContent: React.FC = () => {
       ? 'supplier'
       : null;
   const hrmSection: HrmSection | null =
-    activeModule === 'hrm' || activeModule === 'hrm_master'
+    activeModule === 'hrm_my_attendance'
+      ? 'my_attendance'
+      : activeModule === 'hrm_my_leave_permission'
+      ? 'my_leave_permission'
+      : activeModule === 'hrm' || activeModule === 'hrm_master'
       ? 'staff'
       : activeModule === 'hrm_attendance'
       ? 'attendance'
@@ -133,10 +148,12 @@ const AppContent: React.FC = () => {
   const isAllowed = hasAccess(
     procurementSection
       ? 'pharmacy'
-      : financeSection
+      : financeSection || accountingSection
       ? 'finance'
       : reportSection
       ? 'reports'
+      : hrmSection === 'my_attendance' || hrmSection === 'my_leave_permission'
+      ? 'my_hrm'
       : hrmSection
       ? 'hrm'
       : activeModule
@@ -200,6 +217,9 @@ const AppContent: React.FC = () => {
                     initialTab={financeSection}
                     standalone={financeSection !== 'process'}
                   />
+                )}
+                {accountingSection && (
+                  <AccountingVouchersView key={accountingSection} section={accountingSection} />
                 )}
                 {reportSection && <ReportsView key={reportSection} section={reportSection} />}
                 {activeModule === 'operations' && <OperationsView />}

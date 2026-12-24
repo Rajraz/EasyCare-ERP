@@ -12,24 +12,72 @@ export interface AuthContextType {
   switchRole: (role: UserRole) => void;
   allStaff: Staff[];
   hasAccess: (module: string) => boolean;
+  rolePermissions: Record<UserRole, string[]>;
+  updateRolePermissions: (role: UserRole, modules: string[]) => void;
+  setAllRolePermissions: (next: Record<UserRole, string[]>) => void;
+  resetRolePermissions: () => void;
   sessionError: string | null;
   clearSessionError: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const ROLE_PERMISSIONS: Record<UserRole, string[]> = {
-  super_admin: ['dashboard', 'patients', 'opd_tokens', 'wards', 'hrm', 'doctor', 'pharmacy', 'laboratory', 'billing', 'finance', 'reports', 'operations', 'masters'],
-  doctor: ['dashboard', 'patients', 'opd_tokens', 'wards', 'doctor', 'laboratory', 'pharmacy', 'masters'],
-  nurse: ['dashboard', 'patients', 'opd_tokens', 'wards', 'doctor', 'laboratory'],
-  hr_manager: ['dashboard', 'hrm', 'masters'],
-  receptionist: ['dashboard', 'patients', 'opd_tokens', 'wards', 'billing'],
-  pharmacist: ['dashboard', 'pharmacy', 'billing', 'reports', 'masters'],
-  lab_technician: ['dashboard', 'laboratory', 'masters'],
-  accountant: ['dashboard', 'billing', 'finance', 'reports', 'hrm', 'masters'],
+export const ALL_PERMISSION_MODULES: Array<{
+  id: string;
+  label: string;
+  description: string;
+  group: 'Core' | 'Clinical' | 'Operations' | 'Administration';
+}> = [
+  { id: 'dashboard', label: 'Dashboard', description: 'Hospital KPIs, occupancy & alerts', group: 'Core' },
+  { id: 'patients', label: 'Patients & EMR', description: 'Patient registration & medical records', group: 'Clinical' },
+  { id: 'opd_tokens', label: 'OPD Tokens', description: 'Daily token queue & inward board', group: 'Clinical' },
+  { id: 'doctor', label: 'Doctor Desk', description: 'Consultations, prescriptions & hold for lab', group: 'Clinical' },
+  { id: 'wards', label: 'Wards & Beds', description: 'IPD beds, admission & discharge', group: 'Clinical' },
+  { id: 'laboratory', label: 'Laboratory (LIS)', description: 'Lab orders, samples & reports', group: 'Clinical' },
+  { id: 'pharmacy', label: 'Pharmacy', description: 'POS billing, PO, GRN & clearance', group: 'Operations' },
+  { id: 'billing', label: 'Billing & Claims', description: 'Patient invoices & cashier desk', group: 'Operations' },
+  { id: 'finance', label: 'Finance & ERP', description: 'PO, GRN, Debit Notes, BRS, P&L & Balance Sheet', group: 'Operations' },
+  { id: 'reports', label: 'Reports', description: 'Product stock, sales & supplier reports', group: 'Operations' },
+  { id: 'operations', label: 'Operations & OT', description: 'Ambulance fleet & OT schedules', group: 'Operations' },
+  { id: 'my_hrm', label: 'My HRM (Self-Service)', description: 'My Attendance, My Leave & Permission', group: 'Administration' },
+  { id: 'hrm', label: 'HRM Administration', description: 'Staff master, attendance, late, leave & payroll', group: 'Administration' },
+  { id: 'masters', label: 'Masters & Settings', description: 'Users, roles, wards, formulary & profile', group: 'Administration' },
+];
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
+  super_admin: ['dashboard', 'patients', 'opd_tokens', 'wards', 'hrm', 'my_hrm', 'doctor', 'pharmacy', 'laboratory', 'billing', 'finance', 'reports', 'operations', 'masters'],
+  doctor: ['dashboard', 'patients', 'opd_tokens', 'wards', 'my_hrm', 'doctor', 'laboratory', 'pharmacy', 'masters'],
+  nurse: ['dashboard', 'patients', 'opd_tokens', 'wards', 'my_hrm', 'doctor', 'laboratory'],
+  hr_manager: ['dashboard', 'hrm', 'my_hrm', 'masters'],
+  receptionist: ['dashboard', 'patients', 'opd_tokens', 'wards', 'my_hrm', 'billing'],
+  pharmacist: ['dashboard', 'pharmacy', 'billing', 'reports', 'my_hrm', 'masters'],
+  lab_technician: ['dashboard', 'laboratory', 'my_hrm', 'masters'],
+  accountant: ['dashboard', 'billing', 'finance', 'reports', 'hrm', 'my_hrm', 'masters'],
 };
 
 const AUTH_STORAGE_KEY = 'hosperp_auth_session_user_id';
+const ROLE_PERMS_STORAGE_KEY = 'hosperp_role_permissions_v1';
+
+const loadRolePermissions = (): Record<UserRole, string[]> => {
+  try {
+    const raw = localStorage.getItem(ROLE_PERMS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_ROLE_PERMISSIONS };
+    const parsed = JSON.parse(raw) as Partial<Record<UserRole, string[]>>;
+    const merged: Record<UserRole, string[]> = { ...DEFAULT_ROLE_PERMISSIONS };
+    (Object.keys(DEFAULT_ROLE_PERMISSIONS) as UserRole[]).forEach((role) => {
+      if (Array.isArray(parsed[role])) {
+        merged[role] = Array.from(new Set(parsed[role]));
+      }
+    });
+    // Safety: keep Masters access on super_admin so admin cannot lock out RBAC
+    if (!merged.super_admin.includes('masters')) {
+      merged.super_admin = [...merged.super_admin, 'masters'];
+    }
+    return merged;
+  } catch {
+    return { ...DEFAULT_ROLE_PERMISSIONS };
+  }
+};
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { masterUsers, staff, updateMasterUser } = useHospital();
@@ -43,6 +91,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [rolePermissions, setRolePermissions] = useState<Record<UserRole, string[]>>(loadRolePermissions);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROLE_PERMS_STORAGE_KEY, JSON.stringify(rolePermissions));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [rolePermissions]);
 
   // Find active MasterUser from live HospitalContext masterUsers
   const currentMasterUser = useMemo(() => {
@@ -222,8 +279,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const hasAccess = (module: string): boolean => {
-    const allowed = ROLE_PERMISSIONS[currentRole] || [];
+    const allowed = rolePermissions[currentRole] || [];
     return allowed.includes(module);
+  };
+
+  const updateRolePermissions = (role: UserRole, modules: string[]) => {
+    const sanitized = Array.from(new Set(modules));
+    if (role === 'super_admin' && !sanitized.includes('masters')) {
+      sanitized.push('masters');
+    }
+    setRolePermissions((prev) => ({
+      ...prev,
+      [role]: sanitized,
+    }));
+  };
+
+  const setAllRolePermissions = (next: Record<UserRole, string[]>) => {
+    const copy: Record<UserRole, string[]> = { ...DEFAULT_ROLE_PERMISSIONS };
+    (Object.keys(DEFAULT_ROLE_PERMISSIONS) as UserRole[]).forEach((role) => {
+      const list = Array.from(new Set(next[role] || []));
+      if (role === 'super_admin' && !list.includes('masters')) {
+        list.push('masters');
+      }
+      copy[role] = list;
+    });
+    setRolePermissions(copy);
+  };
+
+  const resetRolePermissions = () => {
+    const fresh: Record<UserRole, string[]> = { ...DEFAULT_ROLE_PERMISSIONS };
+    (Object.keys(DEFAULT_ROLE_PERMISSIONS) as UserRole[]).forEach((role) => {
+      fresh[role] = [...DEFAULT_ROLE_PERMISSIONS[role]];
+    });
+    setRolePermissions(fresh);
   };
 
   const clearSessionError = () => {
@@ -244,6 +332,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         switchRole,
         allStaff: staff,
         hasAccess,
+        rolePermissions,
+        updateRolePermissions,
+        setAllRolePermissions,
+        resetRolePermissions,
         sessionError,
         clearSessionError,
       }}

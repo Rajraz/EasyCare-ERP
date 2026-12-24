@@ -49,6 +49,7 @@ import { StatCard } from '../common/StatCard';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
 import { formatCurrency, formatDate } from '../../lib/utils';
+import { getExpiryInfo } from '../../lib/expiry';
 
 const frequencyOptions = ['1-0-0', '0-0-1', '1-0-1', '1-1-1', '1-1-1-1', 'SOS'];
 const pharmacyBillTypes: PharmacyBillType[] = ['GST Tax Invoice', 'Cash Memo'];
@@ -127,6 +128,7 @@ export const PharmacyView: React.FC = () => {
   // Item Selector State for Bill
   const [selectedMedId, setSelectedMedId] = useState('');
   const [itemQty, setItemQty] = useState(1);
+  const [inventoryFilter, setInventoryFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'expired' | 'expiring_soon'>('all');
   const [itemFrequency, setItemFrequency] = useState('');
   const [isMedicineModalOpen, setIsMedicineModalOpen] = useState(false);
   const showItemFrequency = showsMedicineFrequency(pharmacyItems.find(m => m.id === selectedMedId));
@@ -377,15 +379,32 @@ export const PharmacyView: React.FC = () => {
     showNotification(`Added new drug ${itemForm.name} to Indian formulary master`, 'success');
   };
 
-  const filteredItems = pharmacyItems.filter(
-    (m) =>
-      m.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.genericName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.itemCode.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
   const lowStockCount = pharmacyItems.filter((i) => i.stockQuantity <= i.reorderLevel).length;
+  const expiredCount = pharmacyItems.filter((i) => getExpiryInfo(i.expiryDate).isExpired).length;
+  const expiringSoonCount = pharmacyItems.filter((i) => getExpiryInfo(i.expiryDate).isExpiringSoon).length;
+  const inStockCount = pharmacyItems.filter(
+    (i) => i.stockQuantity > i.reorderLevel && !getExpiryInfo(i.expiryDate).isExpired
+  ).length;
+
+  const filteredItems = pharmacyItems.filter((m) => {
+    const q = searchTerm.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.genericName || '').toLowerCase().includes(q) ||
+      (m.category || '').toLowerCase().includes(q) ||
+      (m.itemCode || '').toLowerCase().includes(q) ||
+      (m.batchNumber || '').toLowerCase().includes(q) ||
+      (m.hsnCode || '').toLowerCase().includes(q);
+    if (!matchSearch) return false;
+    const exp = getExpiryInfo(m.expiryDate);
+    if (inventoryFilter === 'expired') return exp.isExpired;
+    if (inventoryFilter === 'expiring_soon') return exp.isExpiringSoon;
+    if (inventoryFilter === 'low_stock') return m.stockQuantity <= m.reorderLevel;
+    if (inventoryFilter === 'in_stock') return m.stockQuantity > m.reorderLevel && !exp.isExpired;
+    return true;
+  });
+
   const pendingRxCount = prescriptions.filter((p) => !p.isDispensed).length;
   const completedRxCount = prescriptions.length - pendingRxCount;
 
@@ -476,10 +495,19 @@ export const PharmacyView: React.FC = () => {
         <StatCard
           title="Formulary Items"
           value={pharmacyItems.length}
-          subtitle={lowStockCount > 0 ? `${lowStockCount} below reorder` : 'all stocked'}
+          subtitle={
+            expiredCount > 0
+              ? `${expiredCount} expired · ${lowStockCount} low stock`
+              : lowStockCount > 0
+              ? `${lowStockCount} below reorder`
+              : 'all stocked'
+          }
           icon={Package}
-          color="purple"
-          onClick={() => setActiveTab('inventory')}
+          color={expiredCount > 0 ? 'rose' : 'purple'}
+          onClick={() => {
+            setInventoryFilter(expiredCount > 0 ? 'expired' : 'all');
+            setActiveTab('inventory');
+          }}
         />
       </div>
 
@@ -704,11 +732,15 @@ export const PharmacyView: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
                       {billingItems.length > 0 ? (
-                        billingItems.map((item, idx) => (
+                        billingItems.map((item, idx) => {
+                          const exp = getExpiryInfo(item.expiryDate);
+                          return (
                           <tr key={idx} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50">
                             <td className="py-2.5 px-3 font-medium text-zinc-900 dark:text-white">{item.medicineName}</td>
                             <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
-                              {item.batchNumber} | {formatDate(item.expiryDate)}
+                              <div>{item.batchNumber} | <span className={exp.isExpired ? 'text-rose-600 font-semibold' : ''}>{formatDate(item.expiryDate)}</span></div>
+                              {exp.isExpired && <Badge variant="danger" size="sm">Expired</Badge>}
+                              {exp.isExpiringSoon && <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-zinc-500 dark:text-zinc-400">{item.hsnCode}</td>
                             {showRowFrequency(item.pharmacyItemId) ? (
@@ -740,7 +772,8 @@ export const PharmacyView: React.FC = () => {
                               </button>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       ) : (
                         <tr>
                           <td colSpan={10} className="py-10 text-center text-zinc-500 dark:text-zinc-400">
@@ -1073,20 +1106,80 @@ export const PharmacyView: React.FC = () => {
       {/* Tab 4: Formulary Master & Stock */}
       {activeTab === 'inventory' && (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-zinc-950 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search brand, generic name, batch or HSN..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-              />
+          <div className="bg-white dark:bg-zinc-950 p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative w-full sm:w-80">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search brand, generic name, batch or HSN..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <span className="text-xs px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums self-start sm:self-auto">
+                {filteredItems.length} item{filteredItems.length === 1 ? '' : 's'}
+              </span>
             </div>
-            <span className="text-xs px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums self-start sm:self-auto">
-              {filteredItems.length} item{filteredItems.length === 1 ? '' : 's'}
-            </span>
+
+            {/* Clickable Stock & Expiry Filter Pills */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
+                {([
+                  { id: 'all', label: 'All', count: pharmacyItems.length },
+                  { id: 'in_stock', label: 'In Stock', count: inStockCount },
+                  { id: 'low_stock', label: 'Low Stock', count: lowStockCount },
+                  { id: 'expired', label: 'Expired', count: expiredCount },
+                  { id: 'expiring_soon', label: 'Expiring Soon', count: expiringSoonCount },
+                ] as const).map((pill) => {
+                  const active = inventoryFilter === pill.id;
+                  const isExpiredPill = pill.id === 'expired';
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setInventoryFilter(pill.id)}
+                      className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                        active
+                          ? isExpiredPill
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                          : isExpiredPill && pill.count > 0
+                          ? 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded tabular-nums leading-none ${
+                          active && isExpiredPill
+                            ? 'bg-white/25 text-white'
+                            : isExpiredPill && pill.count > 0
+                            ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 font-semibold'
+                            : 'bg-zinc-200/80 dark:bg-zinc-700/70 text-zinc-700 dark:text-zinc-300'
+                        }`}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(inventoryFilter !== 'all' || searchTerm.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInventoryFilter('all');
+                    setSearchTerm('');
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md"
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
@@ -1115,9 +1208,17 @@ export const PharmacyView: React.FC = () => {
                 ) : (
                   filteredItems.map((med, idx) => {
                   const isLow = med.stockQuantity <= med.reorderLevel;
+                  const exp = getExpiryInfo(med.expiryDate);
 
                   return (
-                    <tr key={med.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors">
+                    <tr
+                      key={med.id}
+                      className={`transition-colors ${
+                        exp.isExpired
+                          ? 'bg-rose-50/50 dark:bg-rose-950/20 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                          : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50'
+                      }`}
+                    >
                       <td className="py-3.5 px-4 text-center text-zinc-500 dark:text-zinc-400 tabular-nums">
                         {idx + 1}
                       </td>
@@ -1138,7 +1239,25 @@ export const PharmacyView: React.FC = () => {
                         <span className="font-mono text-zinc-800 dark:text-zinc-200 font-medium">
                           {med.batchNumber}
                         </span>
-                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">Exp: {formatDate(med.expiryDate)}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <p
+                            className={`text-[11px] tabular-nums ${
+                              exp.isExpired
+                                ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                : exp.isExpiringSoon
+                                ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                : 'text-zinc-500 dark:text-zinc-400'
+                            }`}
+                          >
+                            Exp: {formatDate(med.expiryDate)}
+                          </p>
+                          {exp.isExpired && (
+                            <Badge variant="danger" size="sm">Expired</Badge>
+                          )}
+                          {exp.isExpiringSoon && (
+                            <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -1651,10 +1770,40 @@ export const PharmacyView: React.FC = () => {
               onChange={e => { setSelectedMedId(e.target.value); setItemFrequency(''); }}
               className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm">
               <option value="">Choose medicine</option>
-              {pharmacyItems.map(m => (
-                <option key={m.id} value={m.id}>{m.name} · {m.batchNumber} · {formatCurrency(m.unitPrice)}</option>
-              ))}
+              {pharmacyItems.map(m => {
+                const exp = getExpiryInfo(m.expiryDate);
+                return (
+                  <option key={m.id} value={m.id}>
+                    {m.name} · {m.batchNumber} · Stock: {m.stockQuantity} · Exp: {formatDate(m.expiryDate)}{exp.isExpired ? ' [EXPIRED]' : exp.isExpiringSoon ? ` [${exp.badgeLabel}]` : ''} · {formatCurrency(m.unitPrice)}
+                  </option>
+                );
+              })}
             </select>
+            {selectedMedId && (() => {
+              const med = pharmacyItems.find((m) => m.id === selectedMedId);
+              if (!med) return null;
+              const exp = getExpiryInfo(med.expiryDate);
+              return (
+                <div
+                  className={`p-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    exp.isExpired
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300'
+                      : exp.isExpiringSoon
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
+                      : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
+                  }`}
+                >
+                  <span className="tabular-nums">
+                    Stock: <strong>{med.stockQuantity}</strong> · Batch: <strong className="font-mono">{med.batchNumber}</strong> · Exp: <strong>{formatDate(med.expiryDate)}</strong>
+                  </span>
+                  {exp.isExpired ? (
+                    <Badge variant="danger" size="sm">Expired</Badge>
+                  ) : exp.isExpiringSoon ? (
+                    <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>
+                  ) : null}
+                </div>
+              );
+            })()}
           </div>
           <div className="grid grid-cols-2 gap-3">
             {showItemFrequency && <div>

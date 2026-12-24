@@ -46,6 +46,7 @@ import { Modal } from '../common/Modal';
 import { StatCard } from '../common/StatCard';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { formatCurrency, formatDate } from '../../lib/utils';
+import { getExpiryInfo } from '../../lib/expiry';
 
 const ALLERGY_OPTIONS = [
   'Penicillin',
@@ -1761,17 +1762,29 @@ export const DoctorView: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                          {prescribedItems.map((item, idx) => (
+                          {prescribedItems.map((item, idx) => {
+                            const invMed = pharmacyItems.find((m) => m.id === item.pharmacyItemId);
+                            const exp = getExpiryInfo(invMed?.expiryDate);
+                            return (
                             <tr key={`${item.pharmacyItemId}-${idx}`} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40">
                               <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
                               <td className="py-2.5 px-3">
-                                <p className="font-medium text-zinc-900 dark:text-white">{item.medicineName}</p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="font-medium text-zinc-900 dark:text-white">{item.medicineName}</p>
+                                  {exp.isExpired && <Badge variant="danger" size="sm">Expired</Badge>}
+                                  {exp.isExpiringSoon && <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>}
+                                </div>
+                                {invMed && (
+                                  <p className={`text-[10px] tabular-nums mt-0.5 ${exp.isExpired ? 'text-rose-600 dark:text-rose-400 font-medium' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                                    Stock: {invMed.stockQuantity} · Exp: {formatDate(invMed.expiryDate)}
+                                  </p>
+                                )}
                                 {item.instructions && (
                                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{item.instructions}</p>
                                 )}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-700 dark:text-zinc-300">
-                                {item.dosage}{showsMedicineFrequency(pharmacyItems.find(m => m.id === item.pharmacyItemId)) && item.frequency && <> · <span className="font-mono">{item.frequency}</span></>}
+                                {item.dosage}{showsMedicineFrequency(invMed) && item.frequency && <> · <span className="font-mono">{item.frequency}</span></>}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-600 dark:text-zinc-400">
                                 {item.mealTiming || 'After Food'} · {item.durationDays} days
@@ -1792,7 +1805,8 @@ export const DoctorView: React.FC = () => {
                                 </button>
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2150,12 +2164,59 @@ export const DoctorView: React.FC = () => {
               onChange={(id) => { setSelectedMedId(id); setQuantity(showsMedicineFrequency(pharmacyItems.find(m => m.id === id)) ? computeQuantity(frequency, durationDays) : 1); }}
               placeholder="Search and select medicine..."
               searchPlaceholder="Search medicine name or generic..."
-              options={pharmacyItems.map((m) => ({
-                value: m.id,
-                label: m.name,
-                sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
-              }))}
+              options={pharmacyItems.map((m) => {
+                const exp = getExpiryInfo(m.expiryDate);
+                return {
+                  value: m.id,
+                  label: m.name,
+                  sublabel: [
+                    m.genericName,
+                    `Stock: ${m.stockQuantity}`,
+                    `Exp: ${formatDate(m.expiryDate)}`,
+                    exp.isExpired ? 'EXPIRED' : exp.isExpiringSoon ? exp.badgeLabel : '',
+                    formatCurrency(m.unitPrice),
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                };
+              })}
             />
+
+            {/* Selected Medicine Live Stock & Expiry Date Card */}
+            {selectedMedicine && (() => {
+              const exp = getExpiryInfo(selectedMedicine.expiryDate);
+              const isLow = selectedMedicine.stockQuantity <= selectedMedicine.reorderLevel;
+              return (
+                <div
+                  className={`mt-2.5 p-3 rounded-md border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                    exp.isExpired
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                      : exp.isExpiringSoon
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200'
+                      : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      Batch: <strong className="font-mono">{selectedMedicine.batchNumber || '—'}</strong>
+                    </span>
+                    <span className={isLow ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
+                      Stock: <strong className="tabular-nums">{selectedMedicine.stockQuantity}</strong>
+                    </span>
+                    <span>
+                      Expiry Date: <strong className="tabular-nums">{formatDate(selectedMedicine.expiryDate) || '—'}</strong>
+                    </span>
+                  </div>
+                  {exp.isExpired ? (
+                    <Badge variant="danger" size="sm">Expired — Do Not Dispense</Badge>
+                  ) : exp.isExpiringSoon ? (
+                    <Badge variant="warning" size="sm">{exp.badgeLabel}</Badge>
+                  ) : (
+                    <Badge variant="success" size="sm">Valid Stock</Badge>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

@@ -59,6 +59,9 @@ export type ActiveModule =
   | 'wards'
   | 'hrm'
   | 'doctor'
+  | 'doctor_duty'
+  | 'doctor_rounds'
+  | 'doctor_salary'
   | 'pharmacy'
   | 'pharmacy_po'
   | 'pharmacy_grn'
@@ -132,12 +135,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile,
   onCloseMobile,
 }) => {
-  const { hasAccess, logout, currentUser } = useAuth();
+  const { hasAccess, logout, currentUser, currentRole } = useAuth();
   const { patients, beds, pharmacyItems, labOrders, leaves, permissions, attendance, staff, hospitalProfile, opdTokens, purchaseBills, purchaseOrders, goodsReceiptNotes, debitNotes, masterUsers, departments, wards, labTests, vendors } =
     useHospital();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [showLiveQueue, setShowLiveQueue] = useState(true);
+  const [doctorExpanded, setDoctorExpanded] = useState(
+    () => activeModule === 'doctor' || activeModule === 'doctor_rounds'
+  );
   const [pharmacyExpanded, setPharmacyExpanded] = useState(
     () => activeModule === 'pharmacy' || activeModule === 'pharmacy_po' || activeModule === 'pharmacy_grn' || activeModule === 'pharmacy_clearance'
   );
@@ -175,7 +181,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm_late' ||
       activeModule === 'hrm_monthly' ||
       activeModule === 'hrm_leave_permission' ||
-      activeModule === 'hrm_payroll'
+      activeModule === 'hrm_payroll' ||
+      activeModule === 'doctor_salary' ||
+      activeModule === 'doctor_duty'
   );
   const [mastersExpanded, setMastersExpanded] = useState(
     () => activeModule === 'masters' || activeModule.startsWith('masters_')
@@ -184,7 +192,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Auto-expand the parent menu of the active route and scroll it smoothly into focus
   useEffect(() => {
-    if (
+    if (activeModule === 'doctor' || activeModule === 'doctor_rounds') {
+      setDoctorExpanded(true);
+    } else if (
       activeModule === 'pharmacy' ||
       activeModule === 'pharmacy_po' ||
       activeModule === 'pharmacy_grn' ||
@@ -224,7 +234,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm_late' ||
       activeModule === 'hrm_monthly' ||
       activeModule === 'hrm_leave_permission' ||
-      activeModule === 'hrm_payroll'
+      activeModule === 'hrm_payroll' ||
+      activeModule === 'doctor_salary' ||
+      activeModule === 'doctor_duty'
     ) {
       setHrmExpanded(true);
     } else if (activeModule === 'masters' || activeModule.startsWith('masters_')) {
@@ -485,6 +497,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   const isReportsGroup = item.id === 'reports_stock';
                   const isHrmGroup = item.id === 'hrm';
                   const isMastersGroup = item.id === 'masters';
+                  const isDoctorGroup = item.id === 'doctor';
                   const isAllowed = isHrmGroup
                     ? hasAccess('my_hrm') || hasAccess('hrm')
                     : hasAccess(isReportsGroup ? 'reports' : item.id);
@@ -514,10 +527,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     activeModule === 'hrm_late' ||
                     activeModule === 'hrm_monthly' ||
                     activeModule === 'hrm_leave_permission' ||
-                    activeModule === 'hrm_payroll';
+                    activeModule === 'hrm_payroll' ||
+                    activeModule === 'doctor_salary' ||
+                    activeModule === 'doctor_duty';
                   const mastersSection = activeModule.startsWith('masters_');
+                  const doctorSection = activeModule === 'doctor_rounds';
                   const isActive =
                     activeModule === item.id ||
+                    (isDoctorGroup && doctorSection) ||
                     (item.id === 'pharmacy' && pharmacySection) ||
                     (item.id === 'finance' && financeSection) ||
                     (isReportsGroup && reportsSection) ||
@@ -529,7 +546,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       key={item.id}
                       onClick={() => {
-                        if (item.id === 'pharmacy') {
+                        if (isDoctorGroup) {
+                          if (compact) {
+                            setIsCollapsed(false);
+                            setDoctorExpanded(true);
+                          } else {
+                            setDoctorExpanded((v) => !v);
+                          }
+                        } else if (item.id === 'pharmacy') {
                           if (compact) {
                             setIsCollapsed(false);
                             setPharmacyExpanded(true);
@@ -567,7 +591,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         } else handleItemClick(item.id);
                       }}
                       aria-expanded={
-                        item.id === 'pharmacy'
+                        isDoctorGroup
+                          ? doctorExpanded
+                          : item.id === 'pharmacy'
                           ? pharmacyExpanded
                           : item.id === 'finance'
                           ? financeExpanded
@@ -583,6 +609,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       data-sidebar-active={
                         isActive &&
                         !(
+                          (isDoctorGroup && doctorSection) ||
                           (item.id === 'pharmacy' && pharmacySection) ||
                           (item.id === 'finance' && financeSection) ||
                           (isReportsGroup && reportsSection) ||
@@ -634,6 +661,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               {item.badge}
                             </span>
                           )}
+                          {isDoctorGroup &&
+                            (doctorExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 transition-transform" />
+                            ))}
                           {item.id === 'pharmacy' &&
                             (pharmacyExpanded ? (
                               <ChevronDown className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 transition-transform" />
@@ -681,6 +714,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     );
                   }
 
+                  if (isDoctorGroup) {
+                    const doctorSubItems: {
+                      id: ActiveModule;
+                      label: string;
+                      SubIcon: React.ComponentType<{ className?: string }>;
+                      count?: number;
+                    }[] = [
+                      { id: 'doctor', label: 'OPD Consultations', SubIcon: Stethoscope },
+                      { id: 'doctor_rounds', label: 'Admitted Room Visits', SubIcon: BedDouble, count: occupiedBedsCount },
+                    ];
+                    return (
+                      <div key={item.id} className="space-y-1">
+                        {button}
+                        {doctorExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-zinc-200 dark:border-zinc-800 space-y-0.5 py-1">
+                            {doctorSubItems.map(({ id, label, SubIcon, count }) => {
+                              const subActive = activeModule === id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={id}
+                                  data-sidebar-active={subActive ? 'true' : undefined}
+                                  aria-current={subActive ? 'page' : undefined}
+                                  onClick={() => handleItemClick(id)}
+                                  className={cn(
+                                    'relative w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-all',
+                                    subActive
+                                      ? 'bg-blue-600 text-white font-semibold shadow-sm border border-blue-600 before:absolute before:-left-[12px] before:top-1 before:bottom-1 before:w-[3px] before:rounded-full before:bg-blue-600'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100 border border-transparent'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <SubIcon className={cn('w-3.5 h-3.5 shrink-0', subActive ? 'text-white' : 'text-zinc-400 dark:text-zinc-500')} />
+                                    <span className="truncate">{label}</span>
+                                  </span>
+                                  {typeof count === 'number' && count > 0 && (
+                                    <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none tabular-nums shrink-0', subActive ? 'bg-white/25 text-white' : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300')}>
+                                      {count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
                   if (item.id === 'pharmacy') {
                     const subItems: {
                       id: ActiveModule;
@@ -991,6 +1072,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             label: 'Payroll',
                             SubIcon: IndianRupee,
                           },
+                          {
+                            id: 'doctor_salary',
+                            label: 'Doctor Salary',
+                            SubIcon: Stethoscope,
+                          },
+                          ...(currentRole === 'super_admin'
+                            ? [
+                                {
+                                  id: 'doctor_duty' as ActiveModule,
+                                  label: 'Duty Doctor Allocation',
+                                  SubIcon: CalendarDays,
+                                },
+                              ]
+                            : []),
                         ]
                       : [];
                     return (

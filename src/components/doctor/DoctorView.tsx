@@ -33,6 +33,8 @@ import {
   Receipt,
   PauseCircle,
   PlayCircle,
+  SkipForward,
+  Ban,
 } from 'lucide-react';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -108,7 +110,7 @@ export const DoctorView: React.FC = () => {
   const { currentUser } = useAuth();
   const { showNotification } = useNotification();
 
-  const [deskTab, setDeskTab] = useState<'pending' | 'on_hold' | 'completed'>('pending');
+  const [deskTab, setDeskTab] = useState<'pending' | 'on_hold' | 'skipped' | 'completed'>('pending');
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
   const [receptionNotifiedMsg, setReceptionNotifiedMsg] = useState<string | null>(null);
 
@@ -477,16 +479,66 @@ export const DoctorView: React.FC = () => {
   };
 
   const pendingAppointments = appointments.filter(
-    (a) => a.status !== 'completed' && a.status !== 'on_hold' && a.status !== 'cancelled'
+    (a) => a.status !== 'completed' && a.status !== 'on_hold' && a.status !== 'skipped' && a.status !== 'cancelled'
   );
   const onHoldAppointments = appointments.filter((a) => a.status === 'on_hold');
+  const skippedAppointments = appointments.filter((a) => a.status === 'skipped');
   const completedAppointments = appointments.filter((a) => a.status === 'completed');
   const visibleAppointments =
     deskTab === 'pending'
       ? pendingAppointments
       : deskTab === 'on_hold'
       ? onHoldAppointments
+      : deskTab === 'skipped'
+      ? skippedAppointments
       : completedAppointments;
+
+  const findMatchedToken = (apt: Appointment) =>
+    opdTokens.find(
+      (t) =>
+        t.id === apt.id.replace('apt-tok-', '') ||
+        (t.patientId === apt.patientId && t.tokenNumber === apt.tokenNumber)
+    );
+
+  const handleSkipPatient = (apt: Appointment, autoCallNext = false) => {
+    updateAppointmentStatus(apt.id, 'skipped');
+    const tok = findMatchedToken(apt);
+    if (tok) {
+      updateOpdTokenStatus(tok.id, 'skipped', 'Patient skipped — can visit later');
+    }
+    if (autoCallNext) {
+      const nextApt = pendingAppointments.find((a) => a.id !== apt.id);
+      if (nextApt) {
+        showNotification(`${apt.patientName} skipped (moved to Skipped tab). Calling next: ${nextApt.patientName}.`, 'info');
+        handleCallToCabin(nextApt);
+        return;
+      }
+      setSelectedAppointment(null);
+      setReceptionNotifiedMsg(null);
+      setDeskTab('pending');
+    }
+    showNotification(`${apt.patientName} (Token #${apt.tokenNumber}) skipped — shown in Skipped tab to visit later.`, 'info');
+  };
+
+  const handleCancelPatient = (apt: Appointment, autoCallNext = false) => {
+    updateAppointmentStatus(apt.id, 'cancelled');
+    const tok = findMatchedToken(apt);
+    if (tok) {
+      updateOpdTokenStatus(tok.id, 'cancelled', 'Cancelled / Patient did not arrive');
+    }
+    if (autoCallNext) {
+      const nextApt = pendingAppointments.find((a) => a.id !== apt.id);
+      if (nextApt) {
+        showNotification(`${apt.patientName} cancelled & removed from queue. Calling next: ${nextApt.patientName}.`, 'warning');
+        handleCallToCabin(nextApt);
+        return;
+      }
+      setSelectedAppointment(null);
+      setReceptionNotifiedMsg(null);
+      setDeskTab('pending');
+    }
+    showNotification(`${apt.patientName} (Token #${apt.tokenNumber}) cancelled and removed from active queue.`, 'warning');
+  };
 
   const getAppointmentLabOrders = (apt: Appointment) => {
     if (apt.labOrderIds && apt.labOrderIds.length > 0) {
@@ -669,6 +721,22 @@ export const DoctorView: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setDeskTab('skipped')}
+              className={`px-3.5 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+                deskTab === 'skipped'
+                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              <SkipForward className="w-3.5 h-3.5 text-orange-500" />
+              <span>Skipped</span>
+              <span className="px-1.5 py-0.5 rounded text-[11px] bg-orange-100 text-orange-800 dark:bg-orange-950/70 dark:text-orange-400 tabular-nums leading-none">
+                {skippedAppointments.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setDeskTab('completed')}
               className={`px-3.5 py-2 rounded-md text-xs font-medium inline-flex items-center gap-2 transition-colors ${
                 deskTab === 'completed'
@@ -729,6 +797,8 @@ export const DoctorView: React.FC = () => {
                   ? 'Pending Patients'
                   : deskTab === 'on_hold'
                   ? 'Patients On Hold (Lab Diagnostics)'
+                  : deskTab === 'skipped'
+                  ? 'Skipped Patients (Revisit Later)'
                   : 'Completed Patients'}
               </h2>
               <span className="text-xs px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
@@ -737,9 +807,11 @@ export const DoctorView: React.FC = () => {
             </div>
             <span className="text-xs text-zinc-500 dark:text-zinc-400">
               {deskTab === 'pending'
-                ? 'Click Call to Cabin to notify reception and open patient details'
+                ? 'Call to Cabin, Skip (to revisit later), or Cancel (remove from queue)'
                 : deskTab === 'on_hold'
                 ? 'Click Resume & Complete once lab reports are ready'
+                : deskTab === 'skipped'
+                ? 'Skipped patients can be called again when they arrive, or cancelled'
                 : 'Click any row to view completed patient details'}
             </span>
           </div>
@@ -867,6 +939,8 @@ export const DoctorView: React.FC = () => {
                                   ? 'info'
                                   : apt.status === 'checked_in'
                                   ? 'warning'
+                                  : apt.status === 'skipped'
+                                  ? 'warning'
                                   : apt.status === 'completed'
                                   ? 'success'
                                   : 'neutral'
@@ -879,17 +953,69 @@ export const DoctorView: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           {deskTab === 'pending' ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleCallToCabin(apt);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium transition-opacity"
-                            >
-                              <Bell className="w-3.5 h-3.5" />
-                              Call to Cabin
-                            </button>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCallToCabin(apt);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium transition-opacity"
+                              >
+                                <Bell className="w-3.5 h-3.5" />
+                                Call to Cabin
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSkipPatient(apt, false);
+                                }}
+                                title="Skip for now — patient can revisit later"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 text-xs font-medium"
+                              >
+                                <SkipForward className="w-3.5 h-3.5" />
+                                Skip
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCancelPatient(apt, false);
+                                }}
+                                title="Cancel — patient not coming"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 text-xs font-medium"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                Cancel
+                              </button>
+                            </div>
+                          ) : deskTab === 'skipped' ? (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCallToCabin(apt);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium transition-opacity"
+                              >
+                                <Bell className="w-3.5 h-3.5" />
+                                Call Again
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCancelPatient(apt, false);
+                                }}
+                                title="Cancel — patient not coming"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 text-xs font-medium"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                Cancel
+                              </button>
+                            </div>
                           ) : deskTab === 'on_hold' ? (
                             <button
                               type="button"
@@ -1966,13 +2092,29 @@ export const DoctorView: React.FC = () => {
                   <Info className="w-4 h-4 text-blue-500 shrink-0" />
                   Prescription &amp; lab orders sync directly to Pharmacy and Laboratory desks.
                 </span>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handleBackToList}
-                    className="px-4 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                    className="px-3.5 py-2 text-sm rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                   >
-                    Cancel
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSkipPatient(selectedAppointment, true)}
+                    className="px-3.5 py-2 text-sm font-medium rounded border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 inline-flex items-center gap-1.5"
+                  >
+                    <SkipForward className="w-4 h-4" />
+                    Skip &amp; Next
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCancelPatient(selectedAppointment, true)}
+                    className="px-3.5 py-2 text-sm font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 inline-flex items-center gap-1.5"
+                  >
+                    <Ban className="w-4 h-4" />
+                    Cancel &amp; Next
                   </button>
                   {selectedLabTestIds.length > 0 && (
                     <button

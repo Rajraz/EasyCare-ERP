@@ -224,7 +224,7 @@ export interface Bed {
   dailyRate: number;
 }
 
-export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_consultation' | 'on_hold' | 'completed' | 'cancelled';
+export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_consultation' | 'on_hold' | 'skipped' | 'completed' | 'cancelled';
 
 export interface ConsultationDraft {
   chiefComplaints?: string;

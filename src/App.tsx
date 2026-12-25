@@ -15,6 +15,7 @@ import { OpdTokensView } from './components/tokens/OpdTokensView';
 import { WardsView } from './components/wards/WardsView';
 import { HrmView, HrmSection } from './components/hrm/HrmView';
 import { DoctorView } from './components/doctor/DoctorView';
+import { DoctorRosterView, DoctorRosterSection } from './components/doctor/DoctorRosterView';
 import { PharmacyView } from './components/pharmacy/PharmacyView';
 import { PharmacyProcurementView } from './components/pharmacy/PharmacyProcurementView';
 import { LaboratoryView } from './components/laboratory/LaboratoryView';
@@ -152,6 +153,14 @@ const AppContent: React.FC = () => {
       : activeModule === 'hrm_payroll'
       ? 'payroll'
       : null;
+  const doctorRosterSection: DoctorRosterSection | null =
+    activeModule === 'doctor_duty'
+      ? 'duty'
+      : activeModule === 'doctor_rounds'
+      ? 'rounds'
+      : activeModule === 'doctor_salary'
+      ? 'salary'
+      : null;
   const masterSection: MasterSection | null =
     activeModule === 'masters' || activeModule === 'masters_users'
       ? 'users'
@@ -176,21 +185,26 @@ const AppContent: React.FC = () => {
       : activeModule === 'masters_profile'
       ? 'hospital_profile'
       : null;
-  const isAllowed = hasAccess(
-    procurementSection
-      ? 'pharmacy'
-      : financeSection || accountingSection || paymentChequeSection
-      ? 'finance'
-      : reportSection
-      ? 'reports'
-      : hrmSection === 'my_attendance' || hrmSection === 'my_leave_permission'
-      ? 'my_hrm'
-      : hrmSection
-      ? 'hrm'
-      : masterSection
-      ? 'masters'
-      : activeModule
-  );
+  const isAllowed =
+    doctorRosterSection === 'duty'
+      ? currentRole === 'super_admin'
+      : hasAccess(
+          procurementSection
+            ? 'pharmacy'
+            : financeSection || accountingSection || paymentChequeSection
+            ? 'finance'
+            : reportSection
+            ? 'reports'
+            : hrmSection === 'my_attendance' || hrmSection === 'my_leave_permission'
+            ? 'my_hrm'
+            : hrmSection || doctorRosterSection === 'salary'
+            ? 'hrm'
+            : masterSection
+            ? 'masters'
+            : doctorRosterSection
+            ? 'doctor'
+            : activeModule
+        );
 
   return (
     <div className="flex h-screen overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans">
@@ -240,6 +254,7 @@ const AppContent: React.FC = () => {
                 {activeModule === 'wards' && <WardsView />}
                 {hrmSection && <HrmView key={hrmSection} initialSection={hrmSection} standalone />}
                 {activeModule === 'doctor' && <DoctorView />}
+                {doctorRosterSection && <DoctorRosterView key={doctorRosterSection} section={doctorRosterSection} />}
                 {activeModule === 'pharmacy' && <PharmacyView />}
                 {procurementSection && <PharmacyProcurementView key={procurementSection} section={procurementSection} />}
                 {activeModule === 'laboratory' && <LaboratoryView />}

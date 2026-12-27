@@ -38,7 +38,9 @@ import {
   OpdToken,
   TokenStatus,
   TokenVitals,
+  MasterLocation,
 } from '../types/hospital';
+import { getDistanceMeters } from '../lib/geo';
 import {
   Vendor,
   initialVendors,
@@ -99,6 +101,12 @@ interface HospitalContextType {
   updateDepartment: (id: string, updatedData: Partial<Department>) => void;
   deleteDepartment: (id: string) => void;
 
+  // Locations Master (Geofence for Inside Premises Attendance)
+  locations: MasterLocation[];
+  addLocation: (loc: Omit<MasterLocation, 'id' | 'createdAt'>) => MasterLocation;
+  updateLocation: (id: string, updatedData: Partial<MasterLocation>) => void;
+  deleteLocation: (id: string) => void;
+
   // Staff & HRM Master
   staff: Staff[];
   addStaff: (member: Omit<Staff, 'id'>) => void;
@@ -111,7 +119,8 @@ interface HospitalContextType {
     staffId: string,
     punchLocationMode?: 'inside' | 'outside',
     punchLocationName?: string,
-    remarks?: string
+    remarks?: string,
+    coords?: { latitude: number; longitude: number }
   ) => { success: boolean; message: string };
   clockOutStaff: (staffId: string) => void;
 
@@ -305,6 +314,31 @@ function setStorage<T>(key: string, value: T) {
 }
 
 export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialLocations: MasterLocation[] = [
+    {
+      id: 'loc-main-campus',
+      name: 'Main Hospital Campus',
+      code: 'LOC-MAIN',
+      latitude: 12.971599,
+      longitude: 77.594563,
+      radiusMeters: 150,
+      address: 'Plot 42, Healthcare City, Bannerghatta Road, Bengaluru',
+      isActive: true,
+      createdAt: getTodayDateStr(),
+    },
+    {
+      id: 'loc-opd-annex',
+      name: 'OPD Annex & Diagnostics Wing',
+      code: 'LOC-OPD',
+      latitude: 12.9721,
+      longitude: 77.5952,
+      radiusMeters: 100,
+      address: 'Block B, East Gate Entrance',
+      isActive: true,
+      createdAt: getTodayDateStr(),
+    },
+  ];
+  const [locations, setLocations] = useState<MasterLocation[]>(() => getStorage('locations', initialLocations));
   const [departments, setDepartments] = useState<Department[]>(() => getStorage('departments', initialDepartments));
   const [staff, setStaff] = useState<Staff[]>(() => getStorage('staff', initialStaff));
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStorage('attendance', initialAttendance));
@@ -347,6 +381,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   // Sync to localStorage
+  useEffect(() => setStorage('locations', locations), [locations]);
   useEffect(() => setStorage('departments', departments), [departments]);
   useEffect(() => setStorage('staff', staff), [staff]);
   useEffect(() => setStorage('attendance', attendance), [attendance]);
@@ -471,6 +506,43 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateMasterUser(id, { attendancePrivilege: privilege });
   };
 
+  // Master: Locations CRUD (Geofencing)
+  const addLocation = (loc: Omit<MasterLocation, 'id' | 'createdAt'>): MasterLocation => {
+    const newLoc: MasterLocation = {
+      ...loc,
+      id: `loc-${Date.now()}`,
+      createdAt: getTodayDateStr(),
+    };
+    setLocations((prev) => [newLoc, ...prev]);
+    return newLoc;
+  };
+
+  const updateLocation = (id: string, updatedData: Partial<MasterLocation>) => {
+    setLocations((prev) =>
+      prev.map((l) => (l.id === id ? { ...l, ...updatedData } : l))
+    );
+    if (updatedData.name) {
+      setStaff((prev) =>
+        prev.map((s) =>
+          s.assignedLocationId === id
+            ? { ...s, assignedLocationName: updatedData.name }
+            : s
+        )
+      );
+    }
+  };
+
+  const deleteLocation = (id: string) => {
+    setLocations((prev) => prev.filter((l) => l.id !== id));
+    setStaff((prev) =>
+      prev.map((s) =>
+        s.assignedLocationId === id
+          ? { ...s, assignedLocationId: undefined, assignedLocationName: undefined }
+          : s
+      )
+    );
+  };
+
   const updateHospitalProfile = (profile: Partial<HospitalProfile>) => {
     setHospitalProfile((prev) => ({
       ...prev,
@@ -588,7 +660,8 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     staffId: string,
     punchLocationMode: 'inside' | 'outside' = 'inside',
     punchLocationName?: string,
-    remarks?: string
+    remarks?: string,
+    coords?: { latitude: number; longitude: number }
   ): { success: boolean; message: string } => {
     const timeStr = getNowTimeStr();
     const today = getTodayDateStr();
@@ -623,10 +696,41 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       };
     }
 
+    // Geofence verification for Inside Premises using user's tagged Master Location
+    let resolvedGeoNote = '';
+    const taggedLocation = member.assignedLocationId
+      ? locations.find((l) => l.id === member.assignedLocationId && l.isActive)
+      : undefined;
+
+    if (punchLocationMode === 'inside' && taggedLocation) {
+      if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
+        return {
+          success: false,
+          message: `GPS Required: Your tagged location is "${taggedLocation.name}" (${taggedLocation.radiusMeters}m radius). Please capture your live GPS location to punch inside premises.`,
+        };
+      }
+      const distance = getDistanceMeters(
+        coords.latitude,
+        coords.longitude,
+        taggedLocation.latitude,
+        taggedLocation.longitude
+      );
+      if (distance > taggedLocation.radiusMeters) {
+        return {
+          success: false,
+          message: `Outside Allowed Radius: You are ${distance}m away from "${taggedLocation.name}" (allowed radius: ${taggedLocation.radiusMeters}m). Move inside the campus premises to punch in.`,
+        };
+      }
+      resolvedGeoNote = `${taggedLocation.name} (GPS verified: ${distance}m / ${taggedLocation.radiusMeters}m)`;
+    }
+
     const locDisplayName =
+      resolvedGeoNote ||
       punchLocationName ||
       (punchLocationMode === 'outside'
         ? 'Field / Remote Location (Off-Campus Authorized)'
+        : taggedLocation
+        ? `${taggedLocation.name} (Premises)`
         : 'Main Hospital Premises (Biometric Gateway Gate 1)');
 
     setAttendance((prev) => {
@@ -2383,6 +2487,10 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatePremisesPrivilege,
         hospitalProfile,
         updateHospitalProfile,
+        locations,
+        addLocation,
+        updateLocation,
+        deleteLocation,
         isLiveSupabase: isSupabaseConfigured,
       }}
     >

@@ -21,7 +21,10 @@ import {
   Download,
   Check,
   Edit3,
+  Navigation,
 } from 'lucide-react';
+import { getDistanceMeters, formatDistance } from '../../lib/geo';
+import { AttendanceGeofenceMap } from './AttendanceGeofenceMap';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
 import { Staff, LeaveRequest, StaffPermission, PayrollRecord, UserRole, PermissionType, AttendancePrivilege } from '../../types/hospital';
@@ -184,6 +187,7 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
     markPayrollPaid,
     generatePayrollForPeriod,
     departments,
+    locations,
     hospitalProfile,
   } = useHospital();
 
@@ -333,6 +337,36 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
   const [editingPrivilegeStaff, setEditingPrivilegeStaff] = useState<Staff | null>(null);
   const [printIdStaff, setPrintIdStaff] = useState<Staff | null>(null);
   const [selectedPrivilege, setSelectedPrivilege] = useState<AttendancePrivilege>('inside_only');
+  const [selectedLocationId, setSelectedLocationId] = useState<string>('');
+  const [myGpsCoords, setMyGpsCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [myGpsLoading, setMyGpsLoading] = useState(false);
+  const [myGpsError, setMyGpsError] = useState<string | null>(null);
+  const [isAttendanceMapOpen, setIsAttendanceMapOpen] = useState(false);
+
+  const fetchMyGps = (onDone?: (coords: { latitude: number; longitude: number }) => void) => {
+    if (!navigator.geolocation) {
+      setMyGpsError('Geolocation is not supported in this browser.');
+      return;
+    }
+    setMyGpsLoading(true);
+    setMyGpsError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const captured = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+        };
+        setMyGpsCoords(captured);
+        setMyGpsLoading(false);
+        onDone?.(captured);
+      },
+      (err) => {
+        setMyGpsError(err.message || 'Unable to fetch current GPS location.');
+        setMyGpsLoading(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   // Terminal Simulator State for testing attendance privilege checks
   const [simStaffId, setSimStaffId] = useState<string>(staff[0]?.id || '');
@@ -348,7 +382,12 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
 
   const handleSavePrivilege = () => {
     if (!editingPrivilegeStaff) return;
-    updateStaff(editingPrivilegeStaff.id, { attendancePrivilege: selectedPrivilege });
+    const loc = locations.find((l) => l.id === selectedLocationId);
+    updateStaff(editingPrivilegeStaff.id, {
+      attendancePrivilege: selectedPrivilege,
+      assignedLocationId: loc ? loc.id : undefined,
+      assignedLocationName: loc ? loc.name : undefined,
+    });
     setEditingPrivilegeStaff(null);
   };
 
@@ -782,13 +821,23 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                   {!todayRecord?.clockIn ? (
                     <button
                       type="button"
+                      disabled={myGpsLoading}
                       onClick={() => {
                         if (!me) return;
+                        const taggedLoc = me.assignedLocationId
+                          ? locations.find((l) => l.id === me.assignedLocationId && l.isActive)
+                          : undefined;
+                        if (myPunchMode === 'inside' && taggedLoc) {
+                          setIsAttendanceMapOpen(true);
+                          fetchMyGps();
+                          return;
+                        }
                         const res = clockInStaff(
                           me.id,
                           myPunchMode,
                           myPunchLocation || undefined,
-                          myPunchRemarks || undefined
+                          myPunchRemarks || undefined,
+                          myGpsCoords || undefined
                         );
                         setMyPunchFeedback(res);
                         if (res.success) {
@@ -796,10 +845,10 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                           setMyPunchRemarks('');
                         }
                       }}
-                      className="px-4 py-2 rounded-md bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-md bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 disabled:opacity-50 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
                     >
-                      <Clock className="w-4 h-4" />
-                      Clock In Now
+                      <MapPin className="w-4 h-4" />
+                      {myGpsLoading ? 'Checking GPS...' : 'Clock In Now'}
                     </button>
                   ) : !todayRecord?.clockOut ? (
                     <button
@@ -874,6 +923,64 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                   </div>
                 </div>
               )}
+
+              {/* Geofence Tagged Location Live Status (Inside Premises) */}
+              {!todayRecord?.clockIn && myPunchMode === 'inside' && me?.assignedLocationId && (() => {
+                const taggedLoc = locations.find((l) => l.id === me.assignedLocationId && l.isActive);
+                if (!taggedLoc) return null;
+                const liveDistance = myGpsCoords
+                  ? getDistanceMeters(
+                      myGpsCoords.latitude,
+                      myGpsCoords.longitude,
+                      taggedLoc.latitude,
+                      taggedLoc.longitude
+                    )
+                  : null;
+                const inRange = liveDistance !== null && liveDistance <= taggedLoc.radiusMeters;
+                return (
+                  <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-semibold text-zinc-900 dark:text-white flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                        Tagged Location: {taggedLoc.name}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
+                        Center: {taggedLoc.latitude.toFixed(5)}, {taggedLoc.longitude.toFixed(5)} · Allowed Radius: {taggedLoc.radiusMeters} m
+                      </p>
+                      {myGpsError && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">{myGpsError}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {liveDistance !== null && (
+                        <Badge variant={inRange ? 'success' : 'danger'} size="sm">
+                          {formatDistance(liveDistance)} away · {inRange ? 'Within Range' : 'Outside Radius'}
+                        </Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAttendanceMapOpen(true);
+                          if (!myGpsCoords) fetchMyGps();
+                        }}
+                        className="px-3 py-1.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium inline-flex items-center gap-1.5"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        View Map
+                      </button>
+                      <button
+                        type="button"
+                        disabled={myGpsLoading}
+                        onClick={() => fetchMyGps()}
+                        className="px-3 py-1.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        {myGpsLoading ? 'Locating...' : myGpsCoords ? 'Refresh GPS' : 'Check My GPS'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {myPunchFeedback && (
                 <div
@@ -1759,6 +1866,7 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                             onClick={() => {
                               setEditingPrivilegeStaff(member);
                               setSelectedPrivilege(member.attendancePrivilege || 'inside_only');
+                              setSelectedLocationId(member.assignedLocationId || '');
                             }}
                             className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors inline-flex items-center gap-1"
                             title="Update attendance premises privileges"
@@ -3988,6 +4096,28 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                   Superintendent, Visiting Doctors & CMOs
                 </span>
               </div>
+
+              <div className="pt-2 border-t border-slate-200">
+                <label className="block font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-sky-600" />
+                  Tagged Location (Inside-Premises GPS Geofence)
+                </label>
+                <select
+                  value={selectedLocationId}
+                  onChange={(e) => setSelectedLocationId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-xs text-slate-900"
+                >
+                  <option value="">— No GPS Location Tagged —</option>
+                  {locations.filter((l) => l.isActive).map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name} · {loc.radiusMeters}m radius
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Restricts inside-premises clock-in to within this location&apos;s radius in meters.
+                </p>
+              </div>
             </div>
 
             <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
@@ -4009,6 +4139,125 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
           </div>
         </Modal>
       )}
+
+      {/* Attendance Geofence Map Modal (Google Maps Tiles + Radius Circle + Current GPS Marker) */}
+      {isAttendanceMapOpen && (() => {
+        const me =
+          staff.find(
+            (s) =>
+              s.id === currentUser?.id ||
+              (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+          ) || staff[0];
+        const taggedLoc = me?.assignedLocationId
+          ? locations.find((l) => l.id === me.assignedLocationId && l.isActive)
+          : undefined;
+        if (!me || !taggedLoc) return null;
+        const liveDistance = myGpsCoords
+          ? getDistanceMeters(
+              myGpsCoords.latitude,
+              myGpsCoords.longitude,
+              taggedLoc.latitude,
+              taggedLoc.longitude
+            )
+          : null;
+        const inRange = liveDistance !== null && liveDistance <= taggedLoc.radiusMeters;
+        return (
+          <Modal
+            isOpen={isAttendanceMapOpen}
+            onClose={() => setIsAttendanceMapOpen(false)}
+            title={`Geofence Attendance · ${taggedLoc.name}`}
+            subtitle={`Verify your live GPS marker is inside the ${taggedLoc.radiusMeters}m campus radius circle before punching in.`}
+            maxWidth="2xl"
+          >
+            <div className="space-y-4 text-xs">
+              {/* Status Strip */}
+              <div
+                className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                  myGpsLoading
+                    ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900 text-blue-800 dark:text-blue-300'
+                    : liveDistance === null
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
+                    : inRange
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-medium">
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>
+                    {myGpsLoading
+                      ? 'Fetching your current GPS location...'
+                      : liveDistance === null
+                      ? myGpsError || 'Click "Refresh GPS" to mark your current location on the map.'
+                      : inRange
+                      ? `Within Allowed Radius — ${formatDistance(liveDistance)} away (allowed: ${taggedLoc.radiusMeters}m). Ready to Clock In.`
+                      : `Outside Allowed Radius — ${formatDistance(liveDistance)} away (allowed: ${taggedLoc.radiusMeters}m). Move inside the circle to punch in.`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={myGpsLoading}
+                  onClick={() => fetchMyGps()}
+                  className="px-3 py-1 rounded-md bg-white dark:bg-zinc-900 border border-current/20 font-semibold text-[11px] inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Navigation className="w-3 h-3" />
+                  {myGpsLoading ? 'Locating...' : 'Refresh GPS'}
+                </button>
+              </div>
+
+              {/* Interactive Google Maps View with Radius Circle & Current Marker */}
+              <AttendanceGeofenceMap
+                centerLat={taggedLoc.latitude}
+                centerLng={taggedLoc.longitude}
+                locationName={taggedLoc.name}
+                radiusMeters={taggedLoc.radiusMeters}
+                userCoords={myGpsCoords}
+                distanceMeters={liveDistance}
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                <span className="text-[11px] text-zinc-500 font-mono tabular-nums">
+                  {myGpsCoords
+                    ? `GPS: ${myGpsCoords.latitude.toFixed(6)}, ${myGpsCoords.longitude.toFixed(6)}`
+                    : 'GPS not captured yet'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAttendanceMapOpen(false)}
+                    className="px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!myGpsCoords || !inRange || myGpsLoading}
+                    onClick={() => {
+                      const res = clockInStaff(
+                        me.id,
+                        'inside',
+                        myPunchLocation || undefined,
+                        myPunchRemarks || undefined,
+                        myGpsCoords || undefined
+                      );
+                      setMyPunchFeedback(res);
+                      if (res.success) {
+                        setMyPunchLocation('');
+                        setMyPunchRemarks('');
+                        setIsAttendanceMapOpen(false);
+                      }
+                    }}
+                    className="px-5 py-2 rounded-md bg-gradient-to-br from-emerald-500 to-emerald-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                    Confirm Clock In
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* Printable Staff ID Card Modal */}
       <StaffIdCardModal

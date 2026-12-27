@@ -49,6 +49,19 @@ export interface HospitalProfile {
   website?: string;
   drugLicenseNumber?: string;
   gstin?: string;
+  logoUrl?: string;
+}
+
+export interface MasterLocation {
+  id: string;
+  name: string;
+  code?: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  address?: string;
+  isActive: boolean;
+  createdAt?: string;
 }
 
 export interface Department {
@@ -83,6 +96,8 @@ export interface Staff {
   isAttendanceRequired?: boolean;
   attendancePrivilege?: AttendancePrivilege; // 'inside_only' | 'outside_only' | 'both'
   allowedPunchLocations?: string[];
+  assignedLocationId?: string;
+  assignedLocationName?: string;
   allowWebAccess?: boolean;
   allowMobileAccess?: boolean;
   username?: string;

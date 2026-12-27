@@ -188,8 +188,16 @@ export const LoginPage: React.FC = () => {
       <div className="w-full max-w-[400px] bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 shadow-sm relative z-10">
         {/* Brand Logo & Header */}
         <div className="text-center mb-7">
-          <div className="w-11 h-11 rounded-lg bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white mx-auto mb-3 shadow-sm">
-            <Activity className="w-5 h-5" />
+          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white mx-auto mb-3 shadow-sm overflow-hidden">
+            {hospitalProfile.logoUrl ? (
+              <img
+                src={hospitalProfile.logoUrl}
+                alt={appDisplayName}
+                className="w-full h-full object-contain bg-white p-1"
+              />
+            ) : (
+              <Activity className="w-5 h-5" />
+            )}
           </div>
           <h1 className="text-2xl font-semibold text-zinc-900 dark:text-white tracking-tight">
             {appDisplayName}

@@ -43,6 +43,7 @@ import {
   UserCheck,
   Truck,
   Ruler,
+  MapPin,
   Tags,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -110,6 +111,7 @@ export type ActiveModule =
   | 'masters_suppliers'
   | 'masters_uoms'
   | 'masters_categories'
+  | 'masters_locations'
   | 'masters_profile';
 
 interface SidebarProps {
@@ -447,8 +449,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           {!compact && (
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shrink-0 shadow-sm">
-                <Activity className="w-4 h-4" />
+              <div className="w-8 h-8 rounded bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shrink-0 shadow-sm overflow-hidden">
+                {hospitalProfile.logoUrl ? (
+                  <img
+                    src={hospitalProfile.logoUrl}
+                    alt={hospitalProfile.appName || 'Logo'}
+                    className="w-full h-full object-contain bg-white p-0.5"
+                  />
+                ) : (
+                  <Activity className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="font-semibold text-white text-sm truncate leading-tight">
@@ -1231,7 +1241,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       { id: 'masters_suppliers', label: 'Supplier Master', SubIcon: Truck, count: vendors.length },
                       { id: 'masters_uoms', label: 'UOM Master', SubIcon: Ruler },
                       { id: 'masters_categories', label: 'Categories & GST', SubIcon: Tags },
-                      { id: 'masters_profile', label: 'Hospital Profile', SubIcon: SlidersHorizontal },
+                      { id: 'masters_locations', label: 'Location Master (GPS)', SubIcon: MapPin },
+                      { id: 'masters_profile', label: 'Hospital Name & Logo', SubIcon: SlidersHorizontal },
                     ];
                     return (
                       <div key={item.id} className="space-y-1">

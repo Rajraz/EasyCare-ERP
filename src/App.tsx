@@ -193,6 +193,8 @@ const AppContent: React.FC = () => {
       ? 'uoms'
       : activeModule === 'masters_categories'
       ? 'categories'
+      : activeModule === 'masters_locations'
+      ? 'locations'
       : activeModule === 'masters_profile'
       ? 'hospital_profile'
       : null;

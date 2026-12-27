@@ -68,8 +68,16 @@ export const StaffIdCardModal: React.FC<StaffIdCardModalProps> = ({
               <div className="bg-gradient-to-br from-slate-900 via-blue-900 to-blue-700 px-5 pt-3 pb-4 text-center text-white">
                 <div className="w-12 h-2 rounded-full bg-white/30 mx-auto mb-2.5 border border-white/40" />
                 <div className="flex items-center justify-center gap-2">
-                  <div className="w-7 h-7 rounded-md bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                    <Building2 className="w-4 h-4 text-white" />
+                  <div className="w-8 h-8 rounded-md bg-white/15 border border-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                    {hospitalProfile.logoUrl ? (
+                      <img
+                        src={hospitalProfile.logoUrl}
+                        alt={hospitalProfile.appName || 'Logo'}
+                        className="w-full h-full object-contain bg-white p-0.5"
+                      />
+                    ) : (
+                      <Building2 className="w-4 h-4 text-white" />
+                    )}
                   </div>
                   <div className="text-left min-w-0">
                     <p className="text-sm font-bold leading-tight truncate tracking-wide">

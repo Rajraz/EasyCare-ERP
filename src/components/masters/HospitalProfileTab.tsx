@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   Smartphone,
   Eye,
+  Upload,
+  Trash2,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { HospitalProfile } from '../../types/hospital';
@@ -35,7 +37,33 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
     email: hospitalProfile.email || 'director@easycare.health',
     phone: hospitalProfile.phone || '+91 80 4992 0000',
     website: hospitalProfile.website || 'https://easycare.health',
+    drugLicenseNumber: hospitalProfile.drugLicenseNumber || '',
+    gstin: hospitalProfile.gstin || '',
+    logoUrl: hospitalProfile.logoUrl || '',
   });
+  const [logoError, setLogoError] = useState<string | null>(null);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoError('Please choose a valid image file (PNG, JPG, SVG, or WebP).');
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      setLogoError('Logo image must be 1.5 MB or smaller.');
+      return;
+    }
+    setLogoError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setForm((prev) => ({ ...prev, logoUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,6 +88,9 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
       email: 'director@easycare.health',
       phone: '+91 80 4992 0000',
       website: 'https://easycare.health',
+      drugLicenseNumber: '',
+      gstin: '',
+      logoUrl: '',
     };
     setForm(defaults);
     updateHospitalProfile(defaults);
@@ -104,8 +135,43 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
             {/* Core App Name & Identity */}
             <div className="space-y-3 pb-4 border-b border-slate-100">
               <span className="font-bold text-slate-800 text-xs uppercase tracking-wider block">
-                Primary Application Name & Header Identity
+                Hospital Logo, Name &amp; Header Identity
               </span>
+
+              {/* Hospital Logo Upload */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-4">
+                <div className="w-16 h-16 rounded-xl border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                  {form.logoUrl ? (
+                    <img src={form.logoUrl} alt="Hospital logo preview" className="w-full h-full object-contain p-1" />
+                  ) : (
+                    <Activity className="w-7 h-7 text-sky-600" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-[200px] space-y-1.5">
+                  <p className="font-bold text-slate-800 text-xs">Official Hospital Logo</p>
+                  <p className="text-[11px] text-slate-500">
+                    PNG, JPG, SVG or WebP (max 1.5 MB). Shown in Sidebar, Login Screen, and printed documents.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-[11px] inline-flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      {form.logoUrl ? 'Change Logo' : 'Upload Logo'}
+                      <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                    </label>
+                    {form.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, logoUrl: '' }))}
+                        className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove Logo
+                      </button>
+                    )}
+                  </div>
+                  {logoError && <p className="text-[11px] text-rose-600 font-medium">{logoError}</p>}
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -232,6 +298,33 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Drug License Number
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. KA/B1/20B/12345"
+                    value={form.drugLicenseNumber || ''}
+                    onChange={(e) => setForm({ ...form, drugLicenseNumber: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Hospital GSTIN
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 29AABCE1234F1Z5"
+                    value={form.gstin || ''}
+                    onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono uppercase"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
                   Hospital Campus Physical Address
@@ -275,8 +368,12 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
                 1. Navbar Brand Appearance
               </span>
               <div className="p-3 bg-white rounded-xl border border-slate-200 text-slate-900 flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-600 via-teal-600 to-emerald-500 flex items-center justify-center text-white shrink-0 shadow-sm">
-                  <Activity className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-600 via-teal-600 to-emerald-500 flex items-center justify-center text-white shrink-0 shadow-sm overflow-hidden">
+                  {form.logoUrl ? (
+                    <img src={form.logoUrl} alt="Logo" className="w-full h-full object-contain bg-white p-0.5" />
+                  ) : (
+                    <Activity className="w-5 h-5" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -301,8 +398,12 @@ export const HospitalProfileTab: React.FC<HospitalProfileTabProps> = ({ onShowTo
               </span>
               <div className="p-4 bg-slate-950/80 rounded-xl border border-slate-800 text-white space-y-2">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-sky-500 flex items-center justify-center text-white">
-                    <Activity className="w-4 h-4" />
+                  <div className="w-7 h-7 rounded-lg bg-sky-500 flex items-center justify-center text-white overflow-hidden shrink-0">
+                    {form.logoUrl ? (
+                      <img src={form.logoUrl} alt="Logo" className="w-full h-full object-contain bg-white p-0.5" />
+                    ) : (
+                      <Activity className="w-4 h-4" />
+                    )}
                   </div>
                   <span className="font-bold text-base text-white">{form.appName || 'Hosp-ERP'}</span>
                   <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">

@@ -10,6 +10,8 @@ import {
   Trash2,
   Upload,
   CheckCircle2,
+  Stethoscope,
+  Building2,
 } from 'lucide-react';
 import { DatePicker } from '../common/DatePicker';
 import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
@@ -35,6 +37,8 @@ export interface PatientInwardFormData {
   emergencyContactName: string;
   insuranceProvider: string;
   insurancePolicyNumber: string;
+  referredDoctorName: string;
+  referredHospitalName: string;
 }
 
 interface NewPatientInwardPageProps {
@@ -566,6 +570,46 @@ export const NewPatientInwardPage: React.FC<NewPatientInwardPageProps> = ({
                   placeholder="Enter complete residential address, city, and pin code"
                   className={cn(inputClass, 'pl-9 resize-none')}
                 />
+              </div>
+            </div>
+
+            {/* Referred Doctor Name & Hospital Name */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+              <div>
+                <label htmlFor="patient-referred-doctor" className={labelClass}>
+                  Referred Doctor Name
+                </label>
+                <div className="relative">
+                  <Stethoscope className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="patient-referred-doctor"
+                    type="text"
+                    value={formData.referredDoctorName}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, referredDoctorName: e.target.value }))
+                    }
+                    placeholder="e.g. Dr. Arvind Kumar"
+                    className={cn(inputClass, 'pl-9')}
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="patient-referred-hospital" className={labelClass}>
+                  Referred Hospital Name
+                </label>
+                <div className="relative">
+                  <Building2 className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="patient-referred-hospital"
+                    type="text"
+                    value={formData.referredHospitalName}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, referredHospitalName: e.target.value }))
+                    }
+                    placeholder="e.g. Apollo Clinic / City Hospital"
+                    className={cn(inputClass, 'pl-9')}
+                  />
+                </div>
               </div>
             </div>
           </div>

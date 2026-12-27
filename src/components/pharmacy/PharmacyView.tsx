@@ -27,6 +27,7 @@ import {
   Sparkles,
   Eye,
   Stethoscope,
+  RotateCcw,
 } from 'lucide-react';
 import Button from '@mui/material/Button';
 import Tabs from '@mui/material/Tabs';
@@ -66,13 +67,122 @@ export const PharmacyView: React.FC = () => {
     dispensePrescription,
     pharmacyBills,
     createPharmacyBill,
+    addTransaction,
     patients,
     staff,
     hospitalProfile,
   } = useHospital();
   const { showNotification } = useNotification();
 
-  const [activeTab, setActiveTab] = useState<'prescriptions' | 'billing' | 'history' | 'inventory'>('prescriptions');
+  const [activeTab, setActiveTab] = useState<'prescriptions' | 'billing' | 'history' | 'returns' | 'inventory'>('prescriptions');
+
+  // Customer Sales Returns (Tablets / Medicines Return)
+  type CustomerReturnRecord = {
+    id: string;
+    returnNumber: string;
+    billId: string;
+    billNumber: string;
+    patientName: string;
+    date: string;
+    items: Array<{ pharmacyItemId: string; medicineName: string; returnQty: number; refundAmount: number }>;
+    totalRefund: number;
+    reason: string;
+    restocked: boolean;
+  };
+  const RETURNS_KEY = 'hosperp_pharmacy_returns_v1';
+  const [salesReturns, setSalesReturns] = useState<CustomerReturnRecord[]>(() => {
+    try {
+      const raw = localStorage.getItem(RETURNS_KEY);
+      return raw ? (JSON.parse(raw) as CustomerReturnRecord[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(RETURNS_KEY, JSON.stringify(salesReturns));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [salesReturns]);
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
+  const [returnBillId, setReturnBillId] = useState('');
+  const [returnQtyMap, setReturnQtyMap] = useState<Record<number, number>>({});
+  const [returnReason, setReturnReason] = useState('Unused / Extra Tablets');
+  const [returnRestock, setReturnRestock] = useState(true);
+
+  const openReturnForBill = (billId?: string) => {
+    const picked = billId || pharmacyBills[0]?.id || '';
+    setReturnBillId(picked);
+    setReturnQtyMap({});
+    setReturnReason('Unused / Extra Tablets');
+    setReturnRestock(true);
+    setReturnModalOpen(true);
+  };
+
+  const selectedReturnBill = pharmacyBills.find((b) => b.id === returnBillId);
+  const computedReturnItems = (selectedReturnBill?.items || [])
+    .map((item, idx) => {
+      const qty = Math.min(item.quantity, Math.max(0, Math.floor(Number(returnQtyMap[idx]) || 0)));
+      const perUnitWithGst = item.quantity > 0 ? item.totalPrice / item.quantity : item.unitPrice;
+      return {
+        idx,
+        item,
+        returnQty: qty,
+        refundAmount: qty * perUnitWithGst,
+      };
+    })
+    .filter((x) => x.returnQty > 0);
+  const totalReturnRefund = computedReturnItems.reduce((s, x) => s + x.refundAmount, 0);
+
+  const handleSubmitCustomerReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedReturnBill || computedReturnItems.length === 0) {
+      showNotification('Select at least 1 tablet/medicine quantity to return.', 'info');
+      return;
+    }
+    if (returnRestock) {
+      computedReturnItems.forEach(({ item, returnQty }) => {
+        if (item.pharmacyItemId) {
+          updatePharmacyStock(item.pharmacyItemId, returnQty);
+        }
+      });
+    }
+    const retNum = `SR-${new Date().getFullYear()}-${String(salesReturns.length + 1).padStart(3, '0')}`;
+    const record: CustomerReturnRecord = {
+      id: `sr-${Date.now()}`,
+      returnNumber: retNum,
+      billId: selectedReturnBill.id,
+      billNumber: selectedReturnBill.billNumber,
+      patientName: selectedReturnBill.patientName,
+      date: formatDate(new Date().toISOString()),
+      items: computedReturnItems.map(({ item, returnQty, refundAmount }) => ({
+        pharmacyItemId: item.pharmacyItemId,
+        medicineName: item.medicineName,
+        returnQty,
+        refundAmount,
+      })),
+      totalRefund: totalReturnRefund,
+      reason: returnReason,
+      restocked: returnRestock,
+    };
+    setSalesReturns((prev) => [record, ...prev]);
+    addTransaction({
+      ref: retNum,
+      date: record.date,
+      type: 'expense',
+      category: 'Pharmacy Sales Return',
+      amount: totalReturnRefund,
+      description: `Customer return (${retNum}) against ${selectedReturnBill.billNumber} — ${selectedReturnBill.patientName} (${returnReason})`,
+      paymentChannel: selectedReturnBill.paymentMode || 'Cash',
+    });
+    setReturnModalOpen(false);
+    setActiveTab('returns');
+    showNotification(
+      `Return ${retNum} saved (${formatCurrency(totalReturnRefund)})${returnRestock ? ' · Stock restored to inventory.' : '.'}`,
+      'success'
+    );
+  };
   const [searchTerm, setSearchTerm] = useState('');
   const [rxFilter, setRxFilter] = useState<'Pending' | 'Completed'>('Pending');
   const [rxSearchTerm, setRxSearchTerm] = useState('');
@@ -537,6 +647,16 @@ export const PharmacyView: React.FC = () => {
             Icon: FileText,
             badge: String(pharmacyBills.length),
             badgeClass: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
+          },
+          {
+            id: 'returns' as const,
+            label: 'Customer Returns',
+            Icon: RotateCcw,
+            badge: String(salesReturns.length),
+            badgeClass:
+              salesReturns.length > 0
+                ? 'bg-orange-100 text-orange-800 dark:bg-orange-950/70 dark:text-orange-300'
+                : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
           },
           {
             id: 'inventory' as const,
@@ -1086,19 +1206,109 @@ export const PharmacyView: React.FC = () => {
                   </td>
 
                   <td className="py-3 px-4 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedInvoiceToPrint(bill)}
-                      className="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-medium rounded text-xs inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Reprint Bill
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openReturnForBill(bill.id)}
+                        className="px-2.5 py-1.5 bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 hover:bg-orange-100 text-orange-700 dark:text-orange-300 font-medium rounded text-xs inline-flex items-center gap-1 transition-colors"
+                        title="Return tablets/medicines from this bill"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Return
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvoiceToPrint(bill)}
+                        className="px-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-medium rounded text-xs inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Reprint Bill
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 ))
               )}
             </tbody>
           </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab: Customer Returns (Sales Return / Tablet Return) */}
+      {activeTab === 'returns' && (
+        <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+          <div className="px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-medium text-zinc-900 dark:text-white text-sm flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-orange-600" />
+                Customer Tablet &amp; Medicine Returns ({salesReturns.length})
+              </h3>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Record customer returns against any pharmacy bill and automatically add good tablets back to inventory stock.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openReturnForBill()}
+              className="px-3.5 py-2 rounded bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1.5"
+            >
+              <PlusCircle className="w-4 h-4" />
+              New Customer Return
+            </button>
+          </div>
+          <div className="overflow-x-auto max-h-[540px]">
+            <table className="w-full text-left text-xs min-w-[820px]">
+              <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7]">
+                <tr>
+                  <th className="py-3 px-4 w-12 text-center">S.No</th>
+                  <th className="py-3 px-4">Return # / Date</th>
+                  <th className="py-3 px-4">Against Bill #</th>
+                  <th className="py-3 px-4">Customer / Patient</th>
+                  <th className="py-3 px-4">Returned Items</th>
+                  <th className="py-3 px-4">Reason</th>
+                  <th className="py-3 px-4 text-center">Stock</th>
+                  <th className="py-3 px-4 text-right">Refund (₹)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {salesReturns.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-14 px-4 text-center text-zinc-500">
+                      <RotateCcw className="w-8 h-8 text-zinc-300 mx-auto mb-2" />
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">No customer returns recorded</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">Click <strong>New Customer Return</strong> or <strong>Return</strong> on any invoice.</p>
+                    </td>
+                  </tr>
+                ) : (
+                  salesReturns.map((r, idx) => (
+                    <tr key={r.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50">
+                      <td className="py-3 px-4 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                      <td className="py-3 px-4 font-mono font-semibold text-orange-600 whitespace-nowrap">
+                        {r.returnNumber}
+                        <span className="block font-sans font-normal text-[11px] text-zinc-500">{r.date}</span>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-blue-600">{r.billNumber}</td>
+                      <td className="py-3 px-4 font-medium text-zinc-900 dark:text-white">{r.patientName}</td>
+                      <td className="py-3 px-4 space-y-0.5">
+                        {r.items.map((it, i) => (
+                          <p key={i} className="text-[11px]">
+                            {it.medicineName} — <strong>{it.returnQty}</strong> returned
+                          </p>
+                        ))}
+                      </td>
+                      <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{r.reason}</td>
+                      <td className="py-3 px-4 text-center">
+                        <Badge variant={r.restocked ? 'success' : 'neutral'} size="sm">
+                          {r.restocked ? 'Restocked' : 'Damaged / Discarded'}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-4 text-right font-bold text-rose-600 tabular-nums whitespace-nowrap">
+                        {formatCurrency(r.totalRefund)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -1269,12 +1479,25 @@ export const PharmacyView: React.FC = () => {
                           >
                             {med.stockQuantity}
                           </span>
+                          <span className="text-[11px] text-zinc-500">
+                            {med.dosageForm.toLowerCase().includes('tab') || med.dosageForm.toLowerCase().includes('cap') ? 'tabs' : 'units'}
+                          </span>
                           {isLow && (
                             <Badge variant="danger" size="sm">
                               Low Stock
                             </Badge>
                           )}
                         </div>
+                        {(med.tabletsPerStrip || (med.dosageForm.toLowerCase().includes('tab') || med.dosageForm.toLowerCase().includes('cap'))) && (() => {
+                          const tps = med.tabletsPerStrip || 10;
+                          const strips = Math.floor(med.stockQuantity / tps);
+                          const loose = med.stockQuantity % tps;
+                          return (
+                            <span className="block text-[10px] font-medium text-blue-600 dark:text-blue-400 tabular-nums mt-0.5">
+                              {strips} strip{strips === 1 ? '' : 's'}{loose > 0 ? ` + ${loose} loose` : ''} ({tps}/strip)
+                            </span>
+                          );
+                        })()}
                         <span className="text-[10px] text-zinc-400 dark:text-zinc-500 tabular-nums">
                           Reorder at: {med.reorderLevel}
                         </span>
@@ -2552,6 +2775,116 @@ export const PharmacyView: React.FC = () => {
         title={previewPhoto?.title}
         subtitle={previewPhoto?.subtitle}
       />
+
+      {/* Customer Tablet / Medicine Return Modal */}
+      <Modal
+        isOpen={returnModalOpen}
+        onClose={() => setReturnModalOpen(false)}
+        title="Customer Tablet / Medicine Return"
+        subtitle="Select bill, enter return qty per medicine, and optionally restock back to inventory."
+        maxWidth="2xl"
+      >
+        <form onSubmit={handleSubmitCustomerReturn} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Select Pharmacy Bill *</label>
+            <SearchableSelect
+              value={returnBillId}
+              onChange={(id) => {
+                setReturnBillId(id);
+                setReturnQtyMap({});
+              }}
+              placeholder="Search bill # or patient name..."
+              searchPlaceholder="Search bill number or patient..."
+              options={pharmacyBills.map((b) => ({
+                value: b.id,
+                label: `${b.billNumber} · ${b.patientName}`,
+                sublabel: `${formatDate(b.date)} · ${b.items.length} item(s) · ${formatCurrency(b.netTotal)}`,
+              }))}
+            />
+          </div>
+
+          {selectedReturnBill && (
+            <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-[11px] uppercase text-zinc-500">
+                  <tr>
+                    <th className="py-2.5 px-3">Medicine</th>
+                    <th className="py-2.5 px-3 text-center">Sold Qty</th>
+                    <th className="py-2.5 px-3 text-center w-28">Return Qty</th>
+                    <th className="py-2.5 px-3 text-right">Refund (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {selectedReturnBill.items.map((item, idx) => {
+                    const retQty = Math.min(item.quantity, Math.max(0, Math.floor(Number(returnQtyMap[idx]) || 0)));
+                    const perUnit = item.quantity > 0 ? item.totalPrice / item.quantity : item.unitPrice;
+                    return (
+                      <tr key={idx}>
+                        <td className="py-2.5 px-3">
+                          <p className="font-medium text-zinc-900 dark:text-white">{item.medicineName}</p>
+                          <p className="text-[10px] text-zinc-500 font-mono">Batch: {item.batchNumber || '—'} · Rate: {formatCurrency(perUnit)}/unit</p>
+                        </td>
+                        <td className="py-2.5 px-3 text-center tabular-nums font-semibold">{item.quantity}</td>
+                        <td className="py-2.5 px-3 text-center">
+                          <input
+                            type="number"
+                            min={0}
+                            max={item.quantity}
+                            value={returnQtyMap[idx] ?? 0}
+                            onChange={(e) => setReturnQtyMap((prev) => ({ ...prev, [idx]: Number(e.target.value) }))}
+                            className="w-20 px-2 py-1 border border-zinc-300 dark:border-zinc-700 rounded text-center tabular-nums font-semibold"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-rose-600">
+                          {formatCurrency(retQty * perUnit)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+            <div>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">Return Reason *</label>
+              <select
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md"
+              >
+                <option value="Unused / Extra Tablets">Unused / Extra Tablets</option>
+                <option value="Doctor Changed Rx">Doctor Changed Rx</option>
+                <option value="Wrong Medicine">Wrong Medicine</option>
+                <option value="Allergy / Reaction">Allergy / Reaction</option>
+                <option value="Damaged / Expired">Damaged / Expired</option>
+              </select>
+            </div>
+            <label className="flex items-center gap-2 font-semibold text-zinc-800 dark:text-zinc-200 pt-2 sm:pt-5">
+              <input
+                type="checkbox"
+                checked={returnRestock}
+                onChange={(e) => setReturnRestock(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              Add returned tablets back to Inventory Stock
+            </label>
+          </div>
+
+          <div className="p-3 rounded-lg bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 flex items-center justify-between font-bold">
+            <span className="text-orange-800 dark:text-orange-300">Total Refund Amount (incl. GST)</span>
+            <span className="text-base text-rose-600 tabular-nums">{formatCurrency(totalReturnRefund)}</span>
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <button type="button" onClick={() => setReturnModalOpen(false)} className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md">Cancel</button>
+            <button type="submit" disabled={computedReturnItems.length === 0} className="w-full sm:w-auto px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 disabled:opacity-40 text-white font-medium rounded-md">
+              Confirm Return &amp; {returnRestock ? 'Restock' : 'Refund'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

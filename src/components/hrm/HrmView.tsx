@@ -30,12 +30,14 @@ import { Badge } from '../common/Badge';
 import { DatePicker } from '../common/DatePicker';
 import { StatCard } from '../common/StatCard';
 import { SearchableSelect } from '../common/SearchableSelect';
+import { StaffIdCardModal } from '../common/StaffIdCardModal';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { printDocumentContent } from '../../lib/print';
 
 export type HrmSection =
   | 'my_attendance'
   | 'my_leave_permission'
+  | 'my_payslips'
   | 'staff'
   | 'attendance'
   | 'late'
@@ -92,6 +94,14 @@ const formatMinutes24h = (totalMins: number): string => {
   const hh = Math.floor(norm / 60);
   const mm = norm % 60;
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+};
+
+const formatLateDuration = (totalMins: number): string => {
+  if (totalMins < 60) return `+${totalMins} min`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  const hrLabel = hrs === 1 ? '1 hr' : `${hrs} hrs`;
+  return mins > 0 ? `+${hrLabel} ${mins} min` : `+${hrLabel}`;
 };
 
 const validatePermissionShiftTime = (
@@ -172,14 +182,17 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
     updatePermissionStatus,
     payroll,
     markPayrollPaid,
+    generatePayrollForPeriod,
     departments,
+    hospitalProfile,
   } = useHospital();
 
   const [activeTab, setActiveTab] = useState<
-    'my_attendance' | 'my_leave_permission' | 'staff' | 'attendance' | 'late' | 'monthly' | 'leaves' | 'permissions' | 'payroll'
+    'my_attendance' | 'my_leave_permission' | 'my_payslips' | 'staff' | 'attendance' | 'late' | 'monthly' | 'leaves' | 'permissions' | 'payroll'
   >(
     initialSection === 'leave_permission' ? 'leaves' : initialSection
   );
+  const [payrollNotice, setPayrollNotice] = useState<string | null>(null);
   const [myPunchMode, setMyPunchMode] = useState<'inside' | 'outside'>('inside');
   const [myPunchLocation, setMyPunchLocation] = useState('');
   const [myPunchRemarks, setMyPunchRemarks] = useState('');
@@ -269,6 +282,12 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
   const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
   const [selectedPayslip, setSelectedPayslip] = useState<PayrollRecord | null>(null);
   const [selectedGatePass, setSelectedGatePass] = useState<StaffPermission | null>(null);
+  const [isGeneratePayslipModalOpen, setIsGeneratePayslipModalOpen] = useState(false);
+  const [genPayMonth, setGenPayMonth] = useState<string>(() => PAYROLL_MONTHS[new Date().getMonth()]);
+  const [genPayYear, setGenPayYear] = useState<string>(() => String(new Date().getFullYear()));
+  const [genPaySearch, setGenPaySearch] = useState('');
+  const [genSelectedStaffIds, setGenSelectedStaffIds] = useState<string[]>([]);
+  const [genModalMessage, setGenModalMessage] = useState<string | null>(null);
 
   // New Staff Form State
   const [staffForm, setStaffForm] = useState({
@@ -312,6 +331,7 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
 
   // Edit Staff Attendance Privilege State
   const [editingPrivilegeStaff, setEditingPrivilegeStaff] = useState<Staff | null>(null);
+  const [printIdStaff, setPrintIdStaff] = useState<Staff | null>(null);
   const [selectedPrivilege, setSelectedPrivilege] = useState<AttendancePrivilege>('inside_only');
 
   // Terminal Simulator State for testing attendance privilege checks
@@ -562,6 +582,11 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
       title: 'My Leave & Permission',
       subtitle: 'Apply for leave or gate pass permission and track your approval status.',
       Icon: Calendar,
+    },
+    my_payslips: {
+      title: 'My Payslips',
+      subtitle: 'View and print your personal monthly salary statements and payment status.',
+      Icon: IndianRupee,
     },
     staff: {
       title: 'Staff Master & Licensing',
@@ -957,6 +982,88 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                             >
                               <span className="capitalize">{rec.status.replace(/_/g, ' ')}</span>
                             </Badge>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Employee Self-Service: MY PAYSLIPS */}
+      {activeTab === 'my_payslips' && (() => {
+        const me =
+          staff.find(
+            (s) =>
+              s.id === currentUser?.id ||
+              (currentUser?.employeeId && s.employeeId === currentUser.employeeId)
+          ) || staff[0];
+        const mySlips = me
+          ? payroll.filter(
+              (p) => p.staffId === me.id || (me.employeeId && p.employeeId === me.employeeId)
+            )
+          : [];
+        const myPaidTotal = mySlips
+          .filter((p) => p.status === 'paid')
+          .reduce((s, p) => s + (p.netSalary || 0), 0);
+        const myPendingTotal = mySlips
+          .filter((p) => p.status !== 'paid')
+          .reduce((s, p) => s + (p.netSalary || 0), 0);
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard title="My Payslips" value={mySlips.length} subtitle={me ? `${me.firstName} ${me.lastName}` : 'Employee'} icon={FileCheck} color="blue" />
+              <StatCard title="Total Credited" value={formatCurrency(myPaidTotal)} subtitle="Paid salary records" icon={CheckCircle} color="emerald" />
+              <StatCard title="Pending Credit" value={formatCurrency(myPendingTotal)} subtitle="Awaiting disbursement" icon={Clock} color="amber" />
+            </div>
+
+            <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[700px]">
+                  <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-[11px] uppercase text-zinc-500">
+                    <tr>
+                      <th className="py-3 px-3 w-12 text-center">S.No</th>
+                      <th className="py-3 px-4">Month / Year</th>
+                      <th className="py-3 px-3 text-right">Basic</th>
+                      <th className="py-3 px-3 text-right">Allowances</th>
+                      <th className="py-3 px-3 text-right">Deductions + Tax</th>
+                      <th className="py-3 px-3 text-right">Net Salary</th>
+                      <th className="py-3 px-3 text-center">Status</th>
+                      <th className="py-3 px-4 text-right">Payslip</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {mySlips.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-12 text-center text-zinc-500">
+                          No payslips generated yet for your profile.
+                        </td>
+                      </tr>
+                    ) : (
+                      mySlips.map((pay, idx) => (
+                        <tr key={pay.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/50">
+                          <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-white">{pay.monthYear}</td>
+                          <td className="py-3 px-3 text-right tabular-nums">{formatCurrency(pay.basicSalary)}</td>
+                          <td className="py-3 px-3 text-right tabular-nums text-emerald-700">{formatCurrency(pay.allowances)}</td>
+                          <td className="py-3 px-3 text-right tabular-nums text-rose-600">-{formatCurrency(pay.deductions + pay.taxDeduction)}</td>
+                          <td className="py-3 px-3 text-right tabular-nums font-bold text-zinc-900 dark:text-white">{formatCurrency(pay.netSalary)}</td>
+                          <td className="py-3 px-3 text-center">
+                            <Badge variant={pay.status === 'paid' ? 'success' : 'warning'} size="sm">{pay.status}</Badge>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPayslip(pay)}
+                              className="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 text-xs font-medium inline-flex items-center gap-1"
+                            >
+                              <Printer className="w-3.5 h-3.5 text-blue-600" /> View / Print
+                            </button>
                           </td>
                         </tr>
                       ))
@@ -1382,7 +1489,7 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                           <td className="py-3 px-3 whitespace-nowrap tabular-nums font-semibold text-amber-700 dark:text-amber-400">{rec.clockIn || '—'}</td>
                           <td className="py-3 px-3 text-center whitespace-nowrap">
                             <Badge variant="warning" size="sm">
-                              {rec.lateByMins > 0 ? `+${rec.lateByMins} min` : 'Late'}
+                              {rec.lateByMins > 0 ? formatLateDuration(rec.lateByMins) : 'Late'}
                             </Badge>
                           </td>
                           <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">
@@ -1639,6 +1746,15 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
 
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPrintIdStaff(member)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors inline-flex items-center gap-1"
+                            title="Print Staff ID Card"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Print ID
+                          </button>
                           <button
                             onClick={() => {
                               setEditingPrivilegeStaff(member);
@@ -2433,6 +2549,12 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
           </div>
 
           {/* Payroll Table */}
+          {payrollNotice && (
+            <div className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-medium flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2"><CheckCircle className="w-4 h-4 shrink-0" />{payrollNotice}</span>
+              <button type="button" onClick={() => setPayrollNotice(null)} className="text-emerald-700">×</button>
+            </div>
+          )}
           <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
             <div className="px-5 py-3.5 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -2443,9 +2565,29 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
                   Cycle: {cycleLabel} Disbursement · Indian Rupee (₹)
                 </p>
               </div>
-              <span className="text-xs px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 tabular-nums font-medium">
-                {filteredPayroll.length} record{filteredPayroll.length === 1 ? '' : 's'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nowDate = new Date();
+                    const targetMonth = payrollMonth === 'all' ? PAYROLL_MONTHS[nowDate.getMonth()] : payrollMonth;
+                    const targetYear = payrollYear === 'all' ? String(nowDate.getFullYear()) : payrollYear;
+                    setGenPayMonth(targetMonth);
+                    setGenPayYear(targetYear);
+                    setGenPaySearch('');
+                    setGenSelectedStaffIds([]);
+                    setGenModalMessage(null);
+                    setIsGeneratePayslipModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1.5"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  Generate Payslip
+                </button>
+                <span className="text-xs px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 tabular-nums font-medium">
+                  {filteredPayroll.length} record{filteredPayroll.length === 1 ? '' : 's'}
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto max-h-[540px]">
@@ -3245,6 +3387,389 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
         </Modal>
       )}
 
+      {/* Generate Payslip Modal — Select Employee(s) & View Generated List */}
+      {isGeneratePayslipModalOpen && (() => {
+        const targetPeriod = `${genPayMonth} ${genPayYear}`;
+        const generatedForPeriod = payroll.filter(
+          (p) => (p.monthYear || '').trim().toLowerCase() === targetPeriod.toLowerCase()
+        );
+        const generatedByStaffId = new Map(generatedForPeriod.map((p) => [p.staffId, p]));
+        const q = genPaySearch.trim().toLowerCase();
+        const activeStaffList = staff.filter((s) => s.isActive);
+        const filteredActiveStaff = activeStaffList.filter((s) => {
+          if (!q) return true;
+          return (
+            `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) ||
+            (s.employeeId || '').toLowerCase().includes(q) ||
+            (s.departmentName || '').toLowerCase().includes(q) ||
+            (s.designation || '').toLowerCase().includes(q)
+          );
+        });
+        const pendingFilteredIds = filteredActiveStaff
+          .filter((s) => !generatedByStaffId.has(s.id))
+          .map((s) => s.id);
+        const pendingCount = activeStaffList.filter((s) => !generatedByStaffId.has(s.id)).length;
+        const allPendingSelected =
+          pendingFilteredIds.length > 0 &&
+          pendingFilteredIds.every((id) => genSelectedStaffIds.includes(id));
+
+        const toggleStaffSelection = (id: string) => {
+          setGenSelectedStaffIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+          );
+        };
+
+        const handleToggleAllPending = () => {
+          if (allPendingSelected) {
+            setGenSelectedStaffIds((prev) => prev.filter((id) => !pendingFilteredIds.includes(id)));
+          } else {
+            setGenSelectedStaffIds((prev) => Array.from(new Set([...prev, ...pendingFilteredIds])));
+          }
+        };
+
+        const handleGenerateSelected = () => {
+          if (genSelectedStaffIds.length === 0) return;
+          const added = generatePayrollForPeriod(targetPeriod, genSelectedStaffIds);
+          setPayrollMonth(genPayMonth);
+          setPayrollYear(genPayYear);
+          setGenSelectedStaffIds([]);
+          if (added > 0) {
+            const msg = `Generated ${added} payslip${added === 1 ? '' : 's'} for ${targetPeriod}.`;
+            setGenModalMessage(msg);
+            setPayrollNotice(msg);
+            window.setTimeout(() => setPayrollNotice(null), 4500);
+          } else {
+            setGenModalMessage(`Selected employee(s) already have payslips for ${targetPeriod}.`);
+          }
+        };
+
+        const generatedTotalNet = generatedForPeriod.reduce((sum, p) => sum + (p.netSalary || 0), 0);
+
+        return (
+          <Modal
+            isOpen={isGeneratePayslipModalOpen}
+            onClose={() => setIsGeneratePayslipModalOpen(false)}
+            title="Generate Employee Payslip"
+            subtitle="Select one or more employees to generate payslips and review all generated records for the selected cycle."
+            maxWidth="3xl"
+          >
+            <div className="space-y-4 text-xs">
+              {/* Cycle Selection Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                    Pay Month
+                  </label>
+                  <SearchableSelect
+                    value={genPayMonth}
+                    onChange={(val) => {
+                      setGenPayMonth(val);
+                      setGenSelectedStaffIds([]);
+                      setGenModalMessage(null);
+                    }}
+                    placeholder="Select month..."
+                    searchPlaceholder="Search month..."
+                    buttonClassName="py-2 px-3 text-xs"
+                    options={PAYROLL_MONTHS.map((m) => ({ value: m, label: m }))}
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                    Pay Year
+                  </label>
+                  <SearchableSelect
+                    value={genPayYear}
+                    onChange={(val) => {
+                      setGenPayYear(val);
+                      setGenSelectedStaffIds([]);
+                      setGenModalMessage(null);
+                    }}
+                    placeholder="Select year..."
+                    searchPlaceholder="Search year..."
+                    buttonClassName="py-2 px-3 text-xs"
+                    options={payrollYearOptions.map((y) => ({ value: y, label: y }))}
+                  />
+                </div>
+                <div className="sm:col-span-5 flex flex-wrap items-center sm:justify-end gap-2">
+                  <Badge variant="warning" size="sm">
+                    {pendingCount} Pending
+                  </Badge>
+                  <Badge variant="success" size="sm">
+                    {generatedForPeriod.length} Generated
+                  </Badge>
+                </div>
+              </div>
+
+              {genModalMessage && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 font-medium flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2">
+                    <CheckCircle className="w-4 h-4 shrink-0" />
+                    {genModalMessage}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGenModalMessage(null)}
+                    className="text-emerald-700 dark:text-emerald-300 hover:opacity-80"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              {/* Section 1: Select Employees */}
+              <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-zinc-50 dark:bg-zinc-900/70 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span className="font-semibold text-zinc-900 dark:text-white">
+                      Select Employee(s) — {targetPeriod}
+                    </span>
+                    {genSelectedStaffIds.length > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-semibold tabular-nums">
+                        {genSelectedStaffIds.length} selected
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={pendingFilteredIds.length === 0}
+                      onClick={handleToggleAllPending}
+                      className="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 text-[11px] font-medium"
+                    >
+                      {allPendingSelected ? 'Deselect Pending' : 'Select All Pending'}
+                    </button>
+                    {genSelectedStaffIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setGenSelectedStaffIds([])}
+                        className="px-2.5 py-1 rounded text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white text-[11px] font-medium"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={genPaySearch}
+                      onChange={(e) => setGenPaySearch(e.target.value)}
+                      placeholder="Search employee name, ID, department or designation..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-auto max-h-56">
+                  <table className="w-full text-left text-xs min-w-[600px]">
+                    <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-[10px] uppercase font-semibold text-zinc-500 dark:text-zinc-400">
+                      <tr>
+                        <th className="py-2 px-3 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all pending employees"
+                            checked={allPendingSelected}
+                            disabled={pendingFilteredIds.length === 0}
+                            onChange={handleToggleAllPending}
+                            className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500 disabled:opacity-40"
+                          />
+                        </th>
+                        <th className="py-2 px-3">Employee</th>
+                        <th className="py-2 px-3">Department / Role</th>
+                        <th className="py-2 px-3 text-right">Basic Pay</th>
+                        <th className="py-2 px-3 text-right">Est. Net</th>
+                        <th className="py-2 px-3 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {filteredActiveStaff.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-zinc-500">
+                            No active employees match your search.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredActiveStaff.map((emp) => {
+                          const existing = generatedByStaffId.get(emp.id);
+                          const isSelected = genSelectedStaffIds.includes(emp.id);
+                          const basic = Math.max(0, Number(emp.basicSalary) || 0);
+                          const allowances = Math.round(basic * 0.2);
+                          const deductions = Math.round(basic * 0.08);
+                          const tds = Math.round((basic + allowances) * 0.05);
+                          const estNet = Math.max(0, basic + allowances - deductions - tds);
+
+                          return (
+                            <tr
+                              key={emp.id}
+                              onClick={() => {
+                                if (!existing) toggleStaffSelection(emp.id);
+                              }}
+                              className={`transition-colors ${
+                                existing
+                                  ? 'bg-emerald-50/30 dark:bg-emerald-950/10'
+                                  : isSelected
+                                  ? 'bg-blue-50/60 dark:bg-blue-950/30 cursor-pointer'
+                                  : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50 cursor-pointer'
+                              }`}
+                            >
+                              <td className="py-2 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select ${emp.firstName} ${emp.lastName}`}
+                                  checked={Boolean(existing) || isSelected}
+                                  disabled={Boolean(existing)}
+                                  onChange={() => toggleStaffSelection(emp.id)}
+                                  className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
+                                />
+                              </td>
+                              <td className="py-2 px-3">
+                                <p className="font-medium text-zinc-900 dark:text-white">
+                                  {emp.firstName} {emp.lastName}
+                                </p>
+                                <p className="text-[10px] font-mono text-zinc-500">{emp.employeeId}</p>
+                              </td>
+                              <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400">
+                                <p className="text-zinc-800 dark:text-zinc-200">{emp.departmentName || 'General'}</p>
+                                <p className="text-[10px] text-zinc-500">{emp.designation}</p>
+                              </td>
+                              <td className="py-2 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                                {formatCurrency(basic)}
+                              </td>
+                              <td className="py-2 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
+                                {formatCurrency(existing ? existing.netSalary : estNet)}
+                              </td>
+                              <td className="py-2 px-3 text-center whitespace-nowrap">
+                                {existing ? (
+                                  <Badge variant="success" size="sm">
+                                    Generated
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="warning" size="sm">
+                                    Pending
+                                  </Badge>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="px-3.5 py-2.5 bg-zinc-50/70 dark:bg-zinc-900/50 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Formula: Basic + 20% Allowances − 8% PF/ESI − 5% TDS
+                  </p>
+                  <button
+                    type="button"
+                    disabled={genSelectedStaffIds.length === 0}
+                    onClick={handleGenerateSelected}
+                    className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium text-xs inline-flex items-center gap-1.5"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Generate Selected ({genSelectedStaffIds.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 2: Generated Payslips List */}
+              <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-zinc-50 dark:bg-zinc-900/70 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="font-semibold text-zinc-900 dark:text-white">
+                      Generated Payslips List — {targetPeriod}
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 tabular-nums font-medium">
+                      {generatedForPeriod.length} record{generatedForPeriod.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  {generatedForPeriod.length > 0 && (
+                    <span className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums">
+                      Total Net: {formatCurrency(generatedTotalNet)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="overflow-auto max-h-48">
+                  <table className="w-full text-left text-xs min-w-[600px]">
+                    <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-[10px] uppercase font-semibold text-zinc-500 dark:text-zinc-400">
+                      <tr>
+                        <th className="py-2 px-3 w-12 text-center">S.No</th>
+                        <th className="py-2 px-3">Employee</th>
+                        <th className="py-2 px-3">Department / Role</th>
+                        <th className="py-2 px-3 text-right">Net Salary</th>
+                        <th className="py-2 px-3 text-center">Payment Status</th>
+                        <th className="py-2 px-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {generatedForPeriod.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-zinc-500">
+                            No payslips generated yet for {targetPeriod}. Select employees above and click Generate Selected.
+                          </td>
+                        </tr>
+                      ) : (
+                        generatedForPeriod.map((pay, idx) => (
+                          <tr key={pay.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                            <td className="py-2 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                            <td className="py-2 px-3">
+                              <p className="font-medium text-zinc-900 dark:text-white">{pay.staffName}</p>
+                              <p className="text-[10px] font-mono text-zinc-500">{pay.employeeId}</p>
+                            </td>
+                            <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400">
+                              <p className="text-zinc-800 dark:text-zinc-200">{pay.department}</p>
+                              <p className="text-[10px] text-zinc-500">{pay.designation}</p>
+                            </td>
+                            <td className="py-2 px-3 text-right font-bold text-zinc-900 dark:text-white tabular-nums">
+                              {formatCurrency(pay.netSalary)}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              <Badge variant={pay.status === 'paid' ? 'success' : 'warning'} size="sm">
+                                {pay.status === 'paid' ? 'Paid' : 'Unpaid'}
+                              </Badge>
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsGeneratePayslipModalOpen(false);
+                                  setSelectedPayslip(pay);
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 font-medium text-[11px] inline-flex items-center gap-1"
+                              >
+                                <Printer className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                                View Slip
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsGeneratePayslipModalOpen(false)}
+                  className="px-4 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium text-xs"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
       {/* Printable Indian Payslip Modal */}
       {selectedPayslip && (
         <Modal
@@ -3484,6 +4009,13 @@ export const HrmView: React.FC<HrmViewProps> = ({ initialSection = 'staff', stan
           </div>
         </Modal>
       )}
+
+      {/* Printable Staff ID Card Modal */}
+      <StaffIdCardModal
+        staff={printIdStaff}
+        hospitalProfile={hospitalProfile}
+        onClose={() => setPrintIdStaff(null)}
+      />
     </div>
   );
 };

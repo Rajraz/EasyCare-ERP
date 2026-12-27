@@ -95,6 +95,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
     emergencyContactName: '',
     insuranceProvider: '',
     insurancePolicyNumber: '',
+    referredDoctorName: '',
+    referredHospitalName: '',
   });
 
   // Patient Create / Update Form State
@@ -144,6 +146,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       emergencyContactName: patient.emergencyContactName || '',
       insuranceProvider: patient.insuranceProvider || '',
       insurancePolicyNumber: patient.insurancePolicyNumber || '',
+      referredDoctorName: patient.referredDoctorName || '',
+      referredHospitalName: patient.referredHospitalName || '',
     });
     setIsInwardModalOpen(true);
   };
@@ -170,7 +174,9 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
       p.mrn.toLowerCase().includes(q) ||
       p.phone.toLowerCase().includes(q) ||
       (p.emergencyContactPhone || '').toLowerCase().includes(q) ||
-      (p.address || '').toLowerCase().includes(q);
+      (p.address || '').toLowerCase().includes(q) ||
+      (p.referredDoctorName || '').toLowerCase().includes(q) ||
+      (p.referredHospitalName || '').toLowerCase().includes(q);
 
     const matchesBlood = selectedBloodGroup === 'all' || p.bloodGroup === selectedBloodGroup;
     const matchesGender = selectedGender === 'all' || p.gender === selectedGender;
@@ -279,6 +285,8 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
         formData.insuranceProvider && formData.insuranceProvider !== 'Cash / Self-Pay'
           ? formData.insurancePolicyNumber.trim()
           : '',
+      referredDoctorName: formData.referredDoctorName.trim(),
+      referredHospitalName: formData.referredHospitalName.trim(),
     };
 
     if (editingPatient) {
@@ -890,6 +898,14 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                 {
                   label: 'TPA / Insurance',
                   value: activeEmrPatient.insuranceProvider || 'Not Specified',
+                },
+                {
+                  label: 'Referred Doctor',
+                  value: activeEmrPatient.referredDoctorName || '—',
+                },
+                {
+                  label: 'Referred Hospital',
+                  value: activeEmrPatient.referredHospitalName || '—',
                 },
               ].map((field) => (
                 <div

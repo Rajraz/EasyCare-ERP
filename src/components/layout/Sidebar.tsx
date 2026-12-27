@@ -83,11 +83,15 @@ export type ActiveModule =
   | 'finance_receipt'
   | 'finance_payment'
   | 'finance_cheques'
+  | 'finance_trial_balance'
+  | 'finance_day_book'
+  | 'finance_gst_summary'
   | 'reports_stock'
   | 'reports_sales'
   | 'reports_supplier'
   | 'hrm_my_attendance'
   | 'hrm_my_leave_permission'
+  | 'hrm_my_payslips'
   | 'hrm_master'
   | 'hrm_attendance'
   | 'hrm_late'
@@ -163,7 +167,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_contra' ||
       activeModule === 'finance_receipt' ||
       activeModule === 'finance_payment' ||
-      activeModule === 'finance_cheques'
+      activeModule === 'finance_cheques' ||
+      activeModule === 'finance_trial_balance' ||
+      activeModule === 'finance_day_book' ||
+      activeModule === 'finance_gst_summary'
   );
   const [reportsExpanded, setReportsExpanded] = useState(
     () =>
@@ -176,6 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm' ||
       activeModule === 'hrm_my_attendance' ||
       activeModule === 'hrm_my_leave_permission' ||
+      activeModule === 'hrm_my_payslips' ||
       activeModule === 'hrm_master' ||
       activeModule === 'hrm_attendance' ||
       activeModule === 'hrm_late' ||
@@ -216,7 +224,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'finance_contra' ||
       activeModule === 'finance_receipt' ||
       activeModule === 'finance_payment' ||
-      activeModule === 'finance_cheques'
+      activeModule === 'finance_cheques' ||
+      activeModule === 'finance_trial_balance' ||
+      activeModule === 'finance_day_book' ||
+      activeModule === 'finance_gst_summary'
     ) {
       setFinanceExpanded(true);
     } else if (
@@ -229,6 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       activeModule === 'hrm' ||
       activeModule === 'hrm_my_attendance' ||
       activeModule === 'hrm_my_leave_permission' ||
+      activeModule === 'hrm_my_payslips' ||
       activeModule === 'hrm_master' ||
       activeModule === 'hrm_attendance' ||
       activeModule === 'hrm_late' ||
@@ -514,7 +526,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     activeModule === 'finance_coa' ||
                     activeModule === 'finance_journal' ||
                     activeModule === 'finance_contra' ||
-                    activeModule === 'finance_receipt';
+                    activeModule === 'finance_receipt' ||
+                    activeModule === 'finance_payment' ||
+                    activeModule === 'finance_cheques' ||
+                    activeModule === 'finance_trial_balance' ||
+                    activeModule === 'finance_day_book' ||
+                    activeModule === 'finance_gst_summary';
                   const reportsSection =
                     activeModule === 'reports_stock' ||
                     activeModule === 'reports_sales' ||
@@ -877,6 +894,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       { id: 'finance_receipt', label: 'Receipt (F6)', SubIcon: Banknote },
                       { id: 'finance_payment', label: 'Payment (F5)', SubIcon: Receipt },
                       { id: 'finance_cheques', label: 'Cheque Book & Print', SubIcon: BookOpen },
+                      { id: 'finance_day_book', label: 'Day Book', SubIcon: BookOpen },
+                      { id: 'finance_trial_balance', label: 'Trial Balance', SubIcon: Scale },
+                      { id: 'finance_gst_summary', label: 'GST Summary', SubIcon: BarChart3 },
                     ];
                     return (
                       <div key={item.id} className="space-y-1">
@@ -1030,6 +1050,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         SubIcon: CalendarCheck2,
                         count: myPendingLeaves + myPendingPerms,
                       },
+                      {
+                        id: 'hrm_my_payslips',
+                        label: 'My Payslips',
+                        SubIcon: IndianRupee,
+                      },
                     ];
                     const hrmAdminItems: {
                       id: ActiveModule;
@@ -1081,7 +1106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ? [
                                 {
                                   id: 'doctor_duty' as ActiveModule,
-                                  label: 'Duty Doctor Allocation',
+                                  label: 'Duty Roster (Doc & Nurse)',
                                   SubIcon: CalendarDays,
                                 },
                               ]

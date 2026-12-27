@@ -106,6 +106,7 @@ export const DoctorView: React.FC = () => {
     addLabOrder,
     labOrders,
     patients,
+    updatePatient,
   } = useHospital();
   const { currentUser } = useAuth();
   const { showNotification } = useNotification();
@@ -117,6 +118,8 @@ export const DoctorView: React.FC = () => {
   // Consultation state
   const [chiefComplaints, setChiefComplaints] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
+  const [referredDoctorName, setReferredDoctorName] = useState('');
+  const [referredHospitalName, setReferredHospitalName] = useState('');
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [selectedAllergies, setSelectedAllergies] = useState<string[]>([]);
   const [customAllergyInput, setCustomAllergyInput] = useState('');
@@ -352,7 +355,19 @@ export const DoctorView: React.FC = () => {
       summaryParts.push(`Surgery: ${surgeryName.trim()}${surgeryYear ? ` (${surgeryYear})` : ''}`);
     }
     if (clinicalNotes.trim()) summaryParts.push(clinicalNotes.trim());
+    if (referredDoctorName.trim() || referredHospitalName.trim()) {
+      summaryParts.push(
+        `Ref: ${[referredDoctorName.trim(), referredHospitalName.trim()].filter(Boolean).join(', ')}`
+      );
+    }
     const finalNotes = summaryParts.join(' | ') || undefined;
+
+    if (selectedAppointment.patientId) {
+      updatePatient(selectedAppointment.patientId, {
+        referredDoctorName: referredDoctorName.trim(),
+        referredHospitalName: referredHospitalName.trim(),
+      });
+    }
 
     const mergedLabIds = [
       ...(selectedAppointment.labOrderIds || []),
@@ -440,6 +455,13 @@ export const DoctorView: React.FC = () => {
 
     const mergedLabIds = [...(selectedAppointment.labOrderIds || []), ...newLabIds];
 
+    if (selectedAppointment.patientId) {
+      updatePatient(selectedAppointment.patientId, {
+        referredDoctorName: referredDoctorName.trim(),
+        referredHospitalName: referredHospitalName.trim(),
+      });
+    }
+
     updateAppointmentStatus(selectedAppointment.id, 'on_hold', draftNotes, {
       holdReason: `Awaiting Lab: ${orderedTestNames.join(', ')}`,
       heldAt,
@@ -447,6 +469,8 @@ export const DoctorView: React.FC = () => {
       consultationDraft: {
         chiefComplaints,
         diagnosis,
+        referredDoctorName,
+        referredHospitalName,
         clinicalNotes,
         selectedAllergies,
         personalHabits,
@@ -593,6 +617,8 @@ export const DoctorView: React.FC = () => {
     setSelectedAppointment(updatedApt);
     setChiefComplaints(apt.reason || '');
     setDiagnosis(apt.doctorNotes || '');
+    setReferredDoctorName(patRecord?.referredDoctorName || '');
+    setReferredHospitalName(patRecord?.referredHospitalName || '');
     setClinicalNotes('');
     setSelectedAllergies(patRecord?.allergies ? [...patRecord.allergies] : []);
     setCustomAllergyInput('');
@@ -624,6 +650,8 @@ export const DoctorView: React.FC = () => {
     setSelectedAppointment({ ...apt, status: 'in_consultation' });
     setChiefComplaints(draft?.chiefComplaints ?? apt.reason ?? '');
     setDiagnosis(draft?.diagnosis ?? apt.doctorNotes ?? '');
+    setReferredDoctorName(draft?.referredDoctorName ?? patRecord?.referredDoctorName ?? '');
+    setReferredHospitalName(draft?.referredHospitalName ?? patRecord?.referredHospitalName ?? '');
     setClinicalNotes(draft?.clinicalNotes ?? '');
     setSelectedAllergies(
       draft?.selectedAllergies ?? (patRecord?.allergies ? [...patRecord.allergies] : [])
@@ -653,9 +681,12 @@ export const DoctorView: React.FC = () => {
   };
 
   const handleOpenCompletedDetails = (apt: Appointment) => {
+    const patRecord = patients.find((p) => p.id === apt.patientId);
     setSelectedAppointment(apt);
     setReceptionNotifiedMsg(null);
     setDiagnosis(apt.doctorNotes || '');
+    setReferredDoctorName(patRecord?.referredDoctorName || '');
+    setReferredHospitalName(patRecord?.referredHospitalName || '');
   };
 
   const handleBackToList = () => {
@@ -1171,6 +1202,16 @@ export const DoctorView: React.FC = () => {
                   {selectedAppointment.reason}
                 </span>
               </p>
+              {(currentPatient?.referredDoctorName || currentPatient?.referredHospitalName) && (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Referred By:{' '}
+                  <span className="font-medium text-blue-700 dark:text-blue-400">
+                    {[currentPatient?.referredDoctorName, currentPatient?.referredHospitalName]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -1341,6 +1382,45 @@ export const DoctorView: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-6">
+              {/* Referral Details (Referred Doctor Name & Hospital Name) */}
+              <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-2">
+                    <Stethoscope className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    Referral Details
+                  </h3>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Synced with Patient Registration record
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                      Referred Doctor Name
+                    </label>
+                    <input
+                      type="text"
+                      value={referredDoctorName}
+                      onChange={(e) => setReferredDoctorName(e.target.value)}
+                      placeholder="e.g. Dr. Arvind Kumar"
+                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                      Referred Hospital Name
+                    </label>
+                    <input
+                      type="text"
+                      value={referredHospitalName}
+                      onChange={(e) => setReferredHospitalName(e.target.value)}
+                      placeholder="e.g. Apollo Clinic / City Hospital"
+                      className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Ordered Lab Results Card (when resuming a patient held for lab diagnostics) */}
               {selectedAppointment.labOrderIds && selectedAppointment.labOrderIds.length > 0 && (() => {
                 const orderedLabs = getAppointmentLabOrders(selectedAppointment);

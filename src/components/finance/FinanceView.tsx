@@ -1244,8 +1244,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
                       buttonClassName="py-2 text-xs"
                       options={pharmacyItems.map((m) => ({
                         value: m.name,
-                        label: m.name,
-                        sublabel: `${m.genericName} · Stock: ${m.stockQuantity} · ${formatCurrency(m.unitPrice)}`,
+                        label: `${m.name}${m.dose ? ` (${m.dose})` : m.dosageForm ? ` (${m.dosageForm})` : ''}`,
+                        sublabel: [
+                          m.genericName,
+                          m.dose ? `Dose: ${m.dose}` : '',
+                          m.dosageForm || '',
+                          m.hsnCode ? `HSN: ${m.hsnCode}` : '',
+                          `Stock: ${m.stockQuantity}`,
+                          formatCurrency(m.unitPrice),
+                        ].filter(Boolean).join(' · '),
                       }))}
                     />
                   </div>
@@ -5321,9 +5328,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({ initialTab = 'process'
                       <tr key={i.id}>
                         <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
                         <td className="py-2.5 px-3">
-                          <div className="font-medium text-zinc-900 dark:text-white">{i.itemName}</div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            Batch: {i.batchNumber || '—'} · Exp: {i.expiryDate || '—'}
+                          <div className="font-medium text-zinc-900 dark:text-white">
+                            {i.itemName}
+                            {i.dose && <span className="ml-1.5 text-[11px] font-normal text-zinc-500">({i.dose})</span>}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                            <span>HSN: <strong className="text-zinc-700 dark:text-zinc-300">{i.hsnCode || '3004'}</strong></span>
+                            <span>· Batch: <strong className="text-zinc-700 dark:text-zinc-300">{i.batchNumber || '—'}</strong></span>
+                            <span>· Exp: <strong className="text-zinc-700 dark:text-zinc-300">{i.expiryDate || '—'}</strong></span>
                           </div>
                           {i.rejectionReason && i.rejectedQty > 0 && (
                             <div className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5">

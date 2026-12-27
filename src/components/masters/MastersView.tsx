@@ -23,6 +23,7 @@ import {
   Truck,
   Ruler,
   Tags,
+  Printer,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
@@ -43,6 +44,7 @@ import {
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
 import { DatePicker } from '../common/DatePicker';
+import { StaffIdCardModal } from '../common/StaffIdCardModal';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { getExpiryInfo } from '../../lib/expiry';
 
@@ -85,6 +87,7 @@ export const MastersView: React.FC<MastersViewProps> = ({ section }) => {
     updateLabTest,
     masterUsers,
     vendors,
+    hospitalProfile,
   } = useHospital();
 
   const [activeTab, setActiveTab] = useState<MasterSection>(section || 'users');
@@ -105,6 +108,7 @@ export const MastersView: React.FC<MastersViewProps> = ({ section }) => {
   // Modals state
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<Staff | null>(null);
+  const [printIdStaff, setPrintIdStaff] = useState<Staff | null>(null);
 
   const [deptModalOpen, setDeptModalOpen] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
@@ -873,14 +877,26 @@ export const MastersView: React.FC<MastersViewProps> = ({ section }) => {
                           </Badge>
                         </td>
 
-                        <td className="py-3.5 px-4 text-right">
-                          <button
-                            onClick={() => handleOpenEditStaff(s)}
-                            className="px-3 py-1.5 bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 rounded-lg font-bold text-xs transition-colors inline-flex items-center gap-1"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            Update & Privileges
-                          </button>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPrintIdStaff(s)}
+                              title="Print Staff ID Card"
+                              className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-bold text-xs transition-colors inline-flex items-center gap-1"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              Print ID
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditStaff(s)}
+                              className="px-3 py-1.5 bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 rounded-lg font-bold text-xs transition-colors inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Update & Privileges
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2232,6 +2248,13 @@ export const MastersView: React.FC<MastersViewProps> = ({ section }) => {
           </form>
         </Modal>
       )}
+
+      {/* Printable Staff ID Card Modal */}
+      <StaffIdCardModal
+        staff={printIdStaff}
+        hospitalProfile={hospitalProfile}
+        onClose={() => setPrintIdStaff(null)}
+      />
     </div>
   );
 };

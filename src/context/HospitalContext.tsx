@@ -128,6 +128,7 @@ interface HospitalContextType {
   // Payroll
   payroll: PayrollRecord[];
   markPayrollPaid: (id: string) => void;
+  generatePayrollForPeriod: (monthYear: string, staffIds?: string[]) => number;
 
   // Patients
   patients: Patient[];
@@ -738,14 +739,81 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   };
 
-  // HRM: Mark Payroll Paid
+  // HRM: Mark Payroll Paid (and auto-post Salary Expense to Finance GL)
   const markPayrollPaid = (id: string) => {
     const today = getTodayDateStr();
+    const target = payroll.find((p) => p.id === id);
+    if (target && target.status !== 'paid') {
+      setTransactions((prev) => {
+        const ref = `PAY-${target.employeeId}-${target.monthYear.replace(/\s+/g, '')}`;
+        if (prev.some((t) => t.ref === ref)) return prev;
+        return [
+          {
+            id: `tx-${Date.now()}`,
+            ref,
+            date: today,
+            type: 'expense',
+            category: 'Staff Payroll & Salaries',
+            amount: target.netSalary,
+            description: `Salary Paid (${target.monthYear}) — ${target.staffName} (${target.employeeId})`,
+            paymentChannel: target.paymentMethod || 'Bank Transfer',
+          },
+          ...prev,
+        ];
+      });
+    }
     setPayroll((prev) =>
       prev.map((p) =>
         p.id === id ? { ...p, status: 'paid', paymentDate: today } : p
       )
     );
+  };
+
+  // HRM: Generate Payroll Cycle for a Month/Year (all active staff or selected staff IDs)
+  const generatePayrollForPeriod = (monthYear: string, staffIds?: string[]): number => {
+    const normalized = monthYear.trim();
+    if (!normalized) return 0;
+    const selectedSet = staffIds && staffIds.length > 0 ? new Set(staffIds) : null;
+    const existingKeys = new Set(
+      payroll
+        .filter((p) => p.monthYear.toLowerCase() === normalized.toLowerCase())
+        .map((p) => p.staffId)
+    );
+    const created: PayrollRecord[] = [];
+    staff
+      .filter(
+        (s) =>
+          s.isActive &&
+          !existingKeys.has(s.id) &&
+          (!selectedSet || selectedSet.has(s.id))
+      )
+      .forEach((s, idx) => {
+        const basic = Math.max(0, Number(s.basicSalary) || 0);
+        const allowances = Math.round(basic * 0.2); // 20% HRA + allowances
+        const deductions = Math.round(basic * 0.08); // PF / ESI
+        const taxDeduction = Math.round((basic + allowances) * 0.05); // TDS
+        const netSalary = Math.max(0, basic + allowances - deductions - taxDeduction);
+        created.push({
+          id: `pay-${s.id}-${Date.now()}-${idx}`,
+          staffId: s.id,
+          staffName: `${s.firstName} ${s.lastName}`.trim(),
+          employeeId: s.employeeId,
+          designation: s.designation,
+          department: s.departmentName || 'General',
+          monthYear: normalized,
+          basicSalary: basic,
+          allowances,
+          deductions,
+          taxDeduction,
+          netSalary,
+          status: 'unpaid',
+          paymentMethod: 'Bank Transfer (NEFT)',
+        });
+      });
+    if (created.length > 0) {
+      setPayroll((prev) => [...created, ...prev]);
+    }
+    return created.length;
   };
 
   // Patients: Add Patient
@@ -1454,9 +1522,12 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 p.id === existing.id
                   ? {
                       ...p,
-                      stockQuantity: p.stockQuantity + item.acceptedQty,
+                      stockQuantity: p.stockQuantity + (item.tabletQty && item.tabletQty > 0 ? item.tabletQty : item.acceptedQty),
                       batchNumber: item.batchNumber || p.batchNumber,
                       expiryDate: item.expiryDate || p.expiryDate,
+                      hsnCode: item.hsnCode || p.hsnCode,
+                      dose: item.dose || p.dose,
+                      tabletsPerStrip: item.tabletsPerStrip || p.tabletsPerStrip,
                     }
                   : p
               );
@@ -2229,6 +2300,7 @@ export const HospitalProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatePermissionStatus,
         payroll,
         markPayrollPaid,
+        generatePayrollForPeriod,
         patients,
         addPatient,
         updatePatient,

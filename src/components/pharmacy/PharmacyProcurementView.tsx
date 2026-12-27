@@ -39,8 +39,26 @@ import { PhotoPreviewModal } from '../common/PhotoPreviewModal';
 import { PurchaseOrderDocument } from './PurchaseOrderDocument';
 
 type Section = 'po' | 'grn' | 'clearance';
-type OrderLine = { medicineId: string; quantity: number; price: number; tax: number };
-type ReceiptLine = { poItemId: string; quantity: number; batch: string; expiry: string };
+type OrderLine = {
+  medicineId: string;
+  hsnCode: string;
+  dose: string;
+  stripQty: number;
+  tabletsPerStrip: number;
+  quantity: number;
+  price: number;
+  tax: number;
+};
+type ReceiptLine = {
+  poItemId: string;
+  hsnCode: string;
+  dose: string;
+  stripQty: number;
+  tabletsPerStrip: number;
+  quantity: number;
+  batch: string;
+  expiry: string;
+};
 
 const today = () => formatDate(new Date().toISOString());
 const isoToday = () => new Date().toISOString().slice(0, 10);
@@ -55,7 +73,16 @@ const primaryBtn =
 const secondaryBtn =
   'px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors inline-flex items-center gap-1.5';
 
-const blankLine = (): OrderLine => ({ medicineId: '', quantity: 1, price: 0, tax: 5 });
+const blankLine = (): OrderLine => ({
+  medicineId: '',
+  hsnCode: '3004',
+  dose: '',
+  stripQty: 1,
+  tabletsPerStrip: 10,
+  quantity: 1,
+  price: 0,
+  tax: 5,
+});
 
 const labelize = (value?: string) => (value || '').replace(/_/g, ' ');
 
@@ -363,14 +390,22 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     }
     const items = lines.map((l, i) => {
       const med = pharmacyItems.find((m) => m.id === l.medicineId)!;
+      const effectiveStrips = Math.max(1, Number(l.stripQty) || l.quantity);
+      const effectiveTabsPerStrip = Math.max(1, Number(l.tabletsPerStrip) || 1);
+      const effectiveTabletQty = effectiveStrips * effectiveTabsPerStrip;
       const lineSub = l.quantity * l.price;
       const lineTax = (lineSub * l.tax) / 100;
       return {
         id: `poi-${Date.now()}-${i}`,
         itemName: med.name,
         category: 'Pharmaceuticals' as const,
+        hsnCode: l.hsnCode.trim() || med.hsnCode || '3004',
+        dose: l.dose.trim() || med.dose || undefined,
+        stripQty: effectiveStrips,
+        tabletsPerStrip: effectiveTabsPerStrip,
+        tabletQty: effectiveTabletQty,
         quantity: l.quantity,
-        unit: 'Units',
+        unit: 'Strips',
         unitPrice: l.price,
         taxRatePercent: l.tax,
         taxAmount: lineTax,
@@ -412,7 +447,22 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     setPoId(id);
     const po = orders.find((p) => p.id === id);
     setReceiptLines(
-      po ? po.items.map((i) => ({ poItemId: i.id, quantity: remaining(po, i.id), batch: '', expiry: '' })) : []
+      po
+        ? po.items.map((i) => {
+            const rem = remaining(po, i.id);
+            const tps = i.tabletsPerStrip || 10;
+            return {
+              poItemId: i.id,
+              hsnCode: i.hsnCode || '3004',
+              dose: i.dose || '',
+              stripQty: i.stripQty ?? rem,
+              tabletsPerStrip: tps,
+              quantity: rem,
+              batch: '',
+              expiry: '',
+            };
+          })
+        : []
     );
     setError('');
   };
@@ -452,10 +502,18 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
     }
     const items: GrnItem[] = active.map((l, i) => {
       const item = selectedPo.items.find((p) => p.id === l.poItemId)!;
+      const tps = Math.max(1, Number(l.tabletsPerStrip) || item.tabletsPerStrip || 10);
+      const recvStrips = Math.max(0, Number(l.quantity) || 0);
+      const totalTabs = recvStrips * tps;
       return {
         id: `grni-${Date.now()}-${i}`,
         poItemId: item.id,
         itemName: item.itemName,
+        hsnCode: l.hsnCode.trim() || item.hsnCode || '3004',
+        dose: l.dose.trim() || item.dose || undefined,
+        stripQty: recvStrips,
+        tabletsPerStrip: tps,
+        tabletQty: totalTabs,
         orderedQty: item.quantity,
         receivedQty: l.quantity,
         acceptedQty: l.quantity,
@@ -781,16 +839,20 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                 </div>
               ) : (
                 <div className="overflow-x-auto border border-zinc-200 dark:border-zinc-800 rounded-lg">
-                  <table className="w-full text-left text-xs min-w-[760px]">
+                  <table className="w-full text-left text-xs min-w-[920px]">
                     <thead className="bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 font-semibold uppercase text-[11px]">
                       <tr>
                         <th className="py-3 px-3 w-12 text-center">S.No</th>
                         <th className="py-3 px-4">Medicine</th>
-                        <th className="py-3 px-3 w-28">Qty</th>
-                        <th className="py-3 px-3 w-32">Rate (₹)</th>
-                        <th className="py-3 px-3 w-24">GST %</th>
+                        <th className="py-3 px-3 w-28">Dose</th>
+                        <th className="py-3 px-3 w-28">HSN Code</th>
+                        <th className="py-3 px-3 w-24">Strip Qty</th>
+                        <th className="py-3 px-3 w-24">Tabs / Strip</th>
+                        <th className="py-3 px-3 text-center w-24">Total Tabs</th>
+                        <th className="py-3 px-3 w-28">Rate (₹)</th>
+                        <th className="py-3 px-3 w-20">GST %</th>
                         <th className="py-3 px-4 text-right">Line Total</th>
-                        <th className="py-3 px-3 w-16 text-center">Action</th>
+                        <th className="py-3 px-3 w-14 text-center">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -798,6 +860,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                         const med = pharmacyItems.find((m) => m.id === l.medicineId);
                         const rowSub = l.quantity * l.price;
                         const rowTotal = rowSub + (rowSub * l.tax) / 100;
+                        const totalTabs = (Number(l.stripQty) || l.quantity) * (Number(l.tabletsPerStrip) || 1);
                         return (
                           <tr key={`${l.medicineId}-${i}`} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
                             <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{i + 1}</td>
@@ -809,13 +872,45 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                             </td>
                             <td className="py-3 px-3">
                               <input
+                                type="text"
+                                placeholder="e.g. 500 mg"
+                                className={`${inputCls} py-1.5 px-2 text-xs`}
+                                value={l.dose}
+                                onChange={(e) => updateLine(i, { dose: e.target.value })}
+                              />
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
+                                type="text"
+                                className={`${inputCls} py-1.5 px-2 text-xs font-mono`}
+                                value={l.hsnCode}
+                                onChange={(e) => updateLine(i, { hsnCode: e.target.value })}
+                              />
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
                                 required
                                 type="number"
                                 min={1}
-                                className={`${inputCls} py-1.5 px-2.5 text-xs tabular-nums`}
+                                className={`${inputCls} py-1.5 px-2 text-xs tabular-nums`}
                                 value={l.quantity}
-                                onChange={(e) => updateLine(i, { quantity: Number(e.target.value) })}
+                                onChange={(e) => {
+                                  const q = Math.max(1, Number(e.target.value) || 1);
+                                  updateLine(i, { quantity: q, stripQty: q });
+                                }}
                               />
+                            </td>
+                            <td className="py-3 px-3">
+                              <input
+                                type="number"
+                                min={1}
+                                className={`${inputCls} py-1.5 px-2 text-xs tabular-nums`}
+                                value={l.tabletsPerStrip}
+                                onChange={(e) => updateLine(i, { tabletsPerStrip: Math.max(1, Number(e.target.value) || 1) })}
+                              />
+                            </td>
+                            <td className="py-3 px-3 text-center font-bold text-blue-700 dark:text-blue-400 tabular-nums">
+                              {totalTabs}
                             </td>
                             <td className="py-3 px-3">
                               <input
@@ -933,6 +1028,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   setMedDraft((prev) => ({
                     ...prev,
                     medicineId: id,
+                    hsnCode: med?.hsnCode || '3004',
+                    dose: med?.dose || '',
+                    tabletsPerStrip: med?.tabletsPerStrip || 10,
                     price: med?.unitPrice || 0,
                   }));
                   setMedError('');
@@ -944,9 +1042,17 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   const exp = getExpiryInfo(m.expiryDate);
                   return {
                     value: m.id,
-                    label: m.name,
+                    label: [
+                      m.name,
+                      m.dose ? `(${m.dose})` : m.dosageForm ? `(${m.dosageForm})` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' '),
                     sublabel: [
                       m.genericName,
+                      m.dose ? `Dose: ${m.dose}` : '',
+                      m.dosageForm || '',
+                      m.hsnCode ? `HSN: ${m.hsnCode}` : '',
                       `Stock: ${m.stockQuantity}`,
                       `Exp: ${formatDate(m.expiryDate)}`,
                       exp.isExpired ? 'EXPIRED' : exp.isExpiringSoon ? exp.badgeLabel : '',
@@ -972,20 +1078,65 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
               })()}
             </div>
 
-            {/* Qty, Rate, GST inputs */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            {/* Dose, HSN, Strip Qty, Tabs / Strip, Rate, GST */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
               <div>
-                <label className={labelCls}>Order Qty *</label>
+                <label className={labelCls}>Dose / Strength</label>
+                <input
+                  type="text"
+                  className={inputCls}
+                  placeholder="e.g. 500 mg / 10 ml"
+                  value={medDraft.dose}
+                  onChange={(e) => setMedDraft((prev) => ({ ...prev, dose: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>HSN Code *</label>
+                <input
+                  type="text"
+                  className={`${inputCls} font-mono`}
+                  placeholder="e.g. 30049099"
+                  value={medDraft.hsnCode}
+                  onChange={(e) => setMedDraft((prev) => ({ ...prev, hsnCode: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Strip Qty *</label>
                 <input
                   type="number"
                   min={1}
                   className={`${inputCls} tabular-nums`}
                   value={medDraft.quantity}
-                  onChange={(e) => setMedDraft((prev) => ({ ...prev, quantity: Number(e.target.value) }))}
+                  onChange={(e) => {
+                    const q = Math.max(1, Number(e.target.value) || 1);
+                    setMedDraft((prev) => ({ ...prev, quantity: q, stripQty: q }));
+                  }}
                 />
               </div>
               <div>
-                <label className={labelCls}>Unit Rate (₹) *</label>
+                <label className={labelCls}>Tabs / Strip *</label>
+                <input
+                  type="number"
+                  min={1}
+                  className={`${inputCls} tabular-nums`}
+                  value={medDraft.tabletsPerStrip}
+                  onChange={(e) =>
+                    setMedDraft((prev) => ({ ...prev, tabletsPerStrip: Math.max(1, Number(e.target.value) || 1) }))
+                  }
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Total Tablets</label>
+                <input
+                  type="number"
+                  readOnly
+                  tabIndex={-1}
+                  className={`${inputCls} tabular-nums font-bold bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800`}
+                  value={(medDraft.quantity || 0) * (medDraft.tabletsPerStrip || 1)}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Rate / Strip (₹) *</label>
                 <input
                   type="number"
                   min={0}
@@ -1744,20 +1895,51 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                       className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md p-3 space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-medium text-zinc-900 dark:text-white">{poItem?.itemName}</span>
-                        <div className="flex items-center gap-2 tabular-nums">
+                        <span className="font-medium text-zinc-900 dark:text-white">
+                          {poItem?.itemName}{' '}
+                          <span className="text-[11px] font-mono text-zinc-500 ml-1">
+                            HSN: {l.hsnCode || poItem?.hsnCode || '3004'}
+                          </span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2 tabular-nums">
                           <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 text-[11px]">
-                            Ordered: <strong>{poItem?.quantity ?? 0}</strong>
+                            Ordered: <strong>{poItem?.quantity ?? 0}</strong> strips
                           </span>
                           <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 text-[11px]">
+                            Total Tabs: <strong>{(l.quantity || 0) * (l.tabletsPerStrip || 1)}</strong>
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 text-[11px]">
                             Remaining: <strong>{maxQty}</strong>
                           </span>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                            Ordered Qty
+                            Dose
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="500 mg"
+                            className={`${inputCls} text-xs`}
+                            value={l.dose}
+                            onChange={(e) => updateReceipt(i, { dose: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            HSN Code
+                          </label>
+                          <input
+                            type="text"
+                            className={`${inputCls} font-mono text-xs`}
+                            value={l.hsnCode}
+                            onChange={(e) => updateReceipt(i, { hsnCode: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Ordered Strips
                           </label>
                           <input
                             type="number"
@@ -1769,7 +1951,7 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                         </div>
                         <div>
                           <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-                            Received Qty
+                            Received Strips
                           </label>
                           <input
                             type="number"
@@ -1777,7 +1959,22 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                             max={maxQty}
                             className={`${inputCls} tabular-nums`}
                             value={l.quantity}
-                            onChange={(e) => updateReceipt(i, { quantity: Number(e.target.value) })}
+                            onChange={(e) => {
+                              const q = Number(e.target.value);
+                              updateReceipt(i, { quantity: q, stripQty: q });
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                            Tabs / Strip
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            className={`${inputCls} tabular-nums`}
+                            value={l.tabletsPerStrip}
+                            onChange={(e) => updateReceipt(i, { tabletsPerStrip: Math.max(1, Number(e.target.value) || 1) })}
                           />
                         </div>
                         <div>
@@ -1952,15 +2149,13 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
             </div>
 
             <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-x-auto">
-              <table className="w-full text-left text-xs min-w-[680px]">
+              <table className="w-full text-left text-xs min-w-[560px]">
                 <thead className="bg-zinc-50 dark:bg-zinc-900 text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
                   <tr>
                     <th className="py-2.5 px-3 w-12 text-center">S.No</th>
-                    <th className="py-2.5 px-3">Medicine</th>
-                    <th className="py-2.5 px-3 text-center">Ordered Qty</th>
-                    <th className="py-2.5 px-3 text-center">Received Qty</th>
-                    <th className="py-2.5 px-3">Batch</th>
-                    <th className="py-2.5 px-3">Expiry</th>
+                    <th className="py-2.5 px-3">Product / Medicine</th>
+                    <th className="py-2.5 px-3 text-center">Ordered</th>
+                    <th className="py-2.5 px-3 text-center">Strips / Tabs</th>
                     <th className="py-2.5 px-3 text-right">Rate</th>
                     <th className="py-2.5 px-3 text-right">Amount</th>
                   </tr>
@@ -1969,7 +2164,17 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                   {viewGrn.items.map((item, idx) => (
                     <tr key={item.id}>
                       <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
-                      <td className="py-2.5 px-3 font-medium text-zinc-900 dark:text-white">{item.itemName}</td>
+                      <td className="py-2.5 px-3">
+                        <p className="font-semibold text-zinc-900 dark:text-white">
+                          {item.itemName}
+                          {item.dose && <span className="ml-1.5 text-[11px] font-normal text-zinc-500">({item.dose})</span>}
+                        </p>
+                        <p className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                          <span>HSN: <strong className="text-zinc-700 dark:text-zinc-300">{item.hsnCode || '3004'}</strong></span>
+                          <span>· Batch: <strong className="text-zinc-700 dark:text-zinc-300">{item.batchNumber || '—'}</strong></span>
+                          <span>· Exp: <strong className="text-zinc-700 dark:text-zinc-300">{item.expiryDate || '—'}</strong></span>
+                        </p>
+                      </td>
                       <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-zinc-800 dark:text-zinc-200">
                         {item.orderedQty}
                       </td>
@@ -1981,11 +2186,12 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                               : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
                           }`}
                         >
-                          {item.receivedQty}
+                          {item.stripQty ?? item.receivedQty} strips
                         </span>
+                        <p className="text-[10px] text-zinc-500 mt-0.5">
+                          {item.tabletQty ?? item.receivedQty * (item.tabletsPerStrip || 1)} tabs ({item.tabletsPerStrip || 10}/strip)
+                        </p>
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-zinc-700 dark:text-zinc-300">{item.batchNumber}</td>
-                      <td className="py-2.5 px-3 tabular-nums text-zinc-600 dark:text-zinc-400">{item.expiryDate}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums">{formatCurrency(item.unitPrice)}</td>
                       <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
                         {formatCurrency(item.acceptedAmount)}
@@ -2225,9 +2431,10 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                       <tr>
                         <th className="py-2.5 px-3 w-12 text-center">S.No</th>
                         <th className="py-2.5 px-3">Product Description</th>
+                        <th className="py-2.5 px-3">HSN</th>
                         <th className="py-2.5 px-3">Batch / Exp</th>
                         <th className="py-2.5 px-3 text-center">Ordered</th>
-                        <th className="py-2.5 px-3 text-center">Received</th>
+                        <th className="py-2.5 px-3 text-center">Strips / Tabs</th>
                         <th className="py-2.5 px-3 text-right">Rate (₹)</th>
                         <th className="py-2.5 px-3 text-right">Amount (₹)</th>
                       </tr>
@@ -2238,7 +2445,12 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
                           <td className="py-2.5 px-3">
                             <p className="font-medium text-zinc-900 dark:text-white">{item.itemName}</p>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{item.unit}</p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                              {item.unit}{item.dose ? ` · Dose: ${item.dose}` : ''}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            {item.hsnCode || '3004'}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
                             <div>{item.batchNumber || '—'}</div>
@@ -2247,8 +2459,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <td className="py-2.5 px-3 text-center tabular-nums text-zinc-700 dark:text-zinc-300">
                             {item.orderedQty}
                           </td>
-                          <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-blue-700 dark:text-blue-300">
-                            {item.receivedQty}
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span className="font-semibold text-blue-700 dark:text-blue-300">{item.stripQty ?? item.receivedQty} strips</span>
+                            <div className="text-[10px] text-zinc-500">{item.tabletQty ?? item.receivedQty * (item.tabletsPerStrip || 1)} tabs</div>
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums text-zinc-600 dark:text-zinc-400">
                             {formatCurrency(item.unitPrice)}
@@ -2280,7 +2493,9 @@ export const PharmacyProcurementView: React.FC<{ section: Section }> = ({ sectio
                           <td className="py-2.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
                           <td className="py-2.5 px-3">
                             <p className="font-medium text-zinc-900 dark:text-white">{item.itemName}</p>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{item.unit}</p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                              {item.unit}{item.dose ? ` · Dose: ${item.dose}` : ''}
+                            </p>
                           </td>
                           <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-blue-700 dark:text-blue-300">
                             {item.quantity}

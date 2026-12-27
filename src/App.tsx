@@ -23,6 +23,7 @@ import { BillingView } from './components/billing/BillingView';
 import { FinanceView } from './components/finance/FinanceView';
 import { AccountingVouchersView, AccountingSection } from './components/finance/AccountingVouchersView';
 import { PaymentsChequeView, PaymentChequeSection } from './components/finance/PaymentsChequeView';
+import { FinancialReportsView, FinancialReportSection } from './components/finance/FinancialReportsView';
 import { ReportsView, ReportSection } from './components/reports/ReportsView';
 import { OperationsView } from './components/operations/OperationsView';
 import { MastersView, MasterSection } from './components/masters/MastersView';
@@ -127,6 +128,14 @@ const AppContent: React.FC = () => {
       : activeModule === 'finance_cheques'
       ? 'cheques'
       : null;
+  const finReportSection: FinancialReportSection | null =
+    activeModule === 'finance_trial_balance'
+      ? 'trial_balance'
+      : activeModule === 'finance_day_book'
+      ? 'day_book'
+      : activeModule === 'finance_gst_summary'
+      ? 'gst_summary'
+      : null;
   const reportSection: ReportSection | null =
     activeModule === 'reports_stock'
       ? 'stock'
@@ -140,6 +149,8 @@ const AppContent: React.FC = () => {
       ? 'my_attendance'
       : activeModule === 'hrm_my_leave_permission'
       ? 'my_leave_permission'
+      : activeModule === 'hrm_my_payslips'
+      ? 'my_payslips'
       : activeModule === 'hrm' || activeModule === 'hrm_master'
       ? 'staff'
       : activeModule === 'hrm_attendance'
@@ -191,11 +202,11 @@ const AppContent: React.FC = () => {
       : hasAccess(
           procurementSection
             ? 'pharmacy'
-            : financeSection || accountingSection || paymentChequeSection
+            : financeSection || accountingSection || paymentChequeSection || finReportSection
             ? 'finance'
             : reportSection
             ? 'reports'
-            : hrmSection === 'my_attendance' || hrmSection === 'my_leave_permission'
+            : hrmSection === 'my_attendance' || hrmSection === 'my_leave_permission' || hrmSection === 'my_payslips'
             ? 'my_hrm'
             : hrmSection || doctorRosterSection === 'salary'
             ? 'hrm'
@@ -271,6 +282,9 @@ const AppContent: React.FC = () => {
                 )}
                 {paymentChequeSection && (
                   <PaymentsChequeView key={paymentChequeSection} section={paymentChequeSection} />
+                )}
+                {finReportSection && (
+                  <FinancialReportsView key={finReportSection} section={finReportSection} />
                 )}
                 {reportSection && <ReportsView key={reportSection} section={reportSection} />}
                 {activeModule === 'operations' && <OperationsView />}

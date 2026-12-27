@@ -37,13 +37,23 @@ interface DoctorRosterViewProps {
 }
 
 export type DutyShift = 'Morning (08 AM - 02 PM)' | 'Afternoon (02 PM - 08 PM)' | 'Night (08 PM - 08 AM)' | 'Full Day / 24h On-Call';
-export type DutyType = 'OPD Duty' | 'Ward Duty' | 'ICU Duty' | 'Emergency / Casualty' | 'On-Call';
+export type DutyType =
+  | 'OPD Duty'
+  | 'Ward Duty'
+  | 'ICU Duty'
+  | 'Emergency / Casualty'
+  | 'Ward Nursing'
+  | 'ICU Nursing'
+  | 'OT Assistance'
+  | 'Emergency Triage'
+  | 'On-Call';
 export type DutyStatus = 'scheduled' | 'on_duty' | 'completed' | 'relieved';
 
 export interface DutyDoctorAllocation {
   id: string;
   doctorId: string;
   doctorName: string;
+  staffRole?: 'doctor' | 'nurse';
   department: string;
   wardId?: string;
   wardName: string;
@@ -114,7 +124,17 @@ const SHIFTS: DutyShift[] = [
   'Full Day / 24h On-Call',
 ];
 
-const DUTY_TYPES: DutyType[] = ['OPD Duty', 'Ward Duty', 'ICU Duty', 'Emergency / Casualty', 'On-Call'];
+const DUTY_TYPES: DutyType[] = [
+  'OPD Duty',
+  'Ward Duty',
+  'ICU Duty',
+  'Emergency / Casualty',
+  'Ward Nursing',
+  'ICU Nursing',
+  'OT Assistance',
+  'Emergency Triage',
+  'On-Call',
+];
 const ROUND_TYPES: RoundType[] = ['Morning Round', 'Evening Round', 'Emergency Call', 'Specialist Consult', 'Pre-Discharge Check'];
 const CONDITIONS: RoundCondition[] = ['Stable', 'Improving', 'Under Observation', 'Critical', 'Ready for Discharge'];
 
@@ -148,6 +168,13 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
     return list.length > 0 ? list : staff.slice(0, 2);
   }, [staff]);
 
+  const nurses = useMemo(() => staff.filter((s) => s.role === 'nurse'), [staff]);
+
+  const rosterStaff = useMemo(() => {
+    const list = staff.filter((s) => s.role === 'doctor' || s.role === 'nurse');
+    return list.length > 0 ? list : staff;
+  }, [staff]);
+
   const occupiedBeds = useMemo(() => beds.filter((b) => b.status === 'occupied' && b.currentPatientName), [beds]);
 
   const getDoctorDisplayName = (s: { firstName: string; lastName: string }) => {
@@ -155,12 +182,18 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
     return full.startsWith('Dr.') ? full : `Dr. ${full}`;
   };
 
-  // Seed defaults dynamically from real doctors / occupied beds
-  const [allocations, setAllocations] = useState<DutyDoctorAllocation[]>(() =>
-    loadLocal(DUTY_KEY, doctors.slice(0, 2).map((doc, idx) => ({
+  const getStaffRosterDisplayName = (s: { firstName: string; lastName: string; role: string }) => {
+    if (s.role === 'doctor') return getDoctorDisplayName(s);
+    return `${s.firstName} ${s.lastName}`.trim();
+  };
+
+  // Seed defaults dynamically from real doctors & nurses
+  const [allocations, setAllocations] = useState<DutyDoctorAllocation[]>(() => {
+    const docSeeds: DutyDoctorAllocation[] = doctors.slice(0, 2).map((doc, idx) => ({
       id: `duty-seed-${idx + 1}`,
       doctorId: doc.id,
       doctorName: getDoctorDisplayName(doc),
+      staffRole: 'doctor',
       department: doc.departmentName || doc.specialization || 'General',
       wardId: wards[idx]?.id,
       wardName: wards[idx]?.name || (idx === 0 ? 'ICU Critical Care' : 'Emergency & Casualty'),
@@ -170,8 +203,24 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
       status: idx === 0 ? 'on_duty' : 'scheduled',
       notes: idx === 0 ? 'Primary ICU & CCU round responsibility' : 'Emergency triage & night handover',
       createdAt: formatDate(new Date().toISOString()),
-    })))
-  );
+    }));
+    const nurseSeeds: DutyDoctorAllocation[] = nurses.slice(0, 1).map((n) => ({
+      id: 'duty-seed-nurse-1',
+      doctorId: n.id,
+      doctorName: `${n.firstName} ${n.lastName}`.trim(),
+      staffRole: 'nurse',
+      department: n.departmentName || 'Nursing',
+      wardId: wards[0]?.id,
+      wardName: wards[0]?.name || 'ICU Critical Care',
+      dutyDate: isoToday(),
+      shift: 'Morning (08 AM - 02 PM)',
+      dutyType: 'ICU Nursing',
+      status: 'on_duty',
+      notes: 'Medication chart & vitals monitoring',
+      createdAt: formatDate(new Date().toISOString()),
+    }));
+    return loadLocal(DUTY_KEY, [...docSeeds, ...nurseSeeds]);
+  });
 
   const [visits, setVisits] = useState<AdmittedRoomVisit[]>(() => {
     const fallback: AdmittedRoomVisit[] = occupiedBeds.slice(0, 2).map((bed, idx) => {
@@ -220,6 +269,7 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
   const [toast, setToast] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [shiftFilter, setShiftFilter] = useState<string>('all');
+  const [dutyRoleFilter, setDutyRoleFilter] = useState<'all' | 'doctor' | 'nurse'>('all');
   const [roundsSubTab, setRoundsSubTab] = useState<'rooms' | 'logs'>('rooms');
 
   // Salary Month & Year
@@ -281,13 +331,15 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
 
   const handleSaveDuty = (e: React.FormEvent) => {
     e.preventDefault();
-    const doc = doctors.find((d) => d.id === dutyForm.doctorId);
-    if (!doc) return;
+    const member = rosterStaff.find((d) => d.id === dutyForm.doctorId);
+    if (!member) return;
     const wardObj = wards.find((w) => w.name === dutyForm.wardName);
+    const memberRole: 'doctor' | 'nurse' = member.role === 'nurse' ? 'nurse' : 'doctor';
     const payload = {
-      doctorId: doc.id,
-      doctorName: getDoctorDisplayName(doc),
-      department: doc.departmentName || doc.specialization || 'General',
+      doctorId: member.id,
+      doctorName: getStaffRosterDisplayName(member),
+      staffRole: memberRole,
+      department: member.departmentName || member.specialization || (memberRole === 'nurse' ? 'Nursing' : 'General'),
       wardId: wardObj?.id,
       wardName: dutyForm.wardName || 'OPD',
       dutyDate: dutyForm.dutyDate,
@@ -298,13 +350,13 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
     };
     if (editingDuty) {
       setAllocations((prev) => prev.map((a) => (a.id === editingDuty.id ? { ...a, ...payload } : a)));
-      flashToast(`Duty allocation updated for ${payload.doctorName}.`);
+      flashToast(`Duty roster updated for ${payload.doctorName}.`);
     } else {
       setAllocations((prev) => [
         { id: `duty-${Date.now()}`, ...payload, createdAt: formatDate(new Date().toISOString()) },
         ...prev,
       ]);
-      flashToast(`${payload.doctorName} allocated to ${payload.wardName} (${payload.shift}).`);
+      flashToast(`${payload.doctorName} (${memberRole === 'nurse' ? 'Staff Nurse' : 'Doctor'}) allocated to ${payload.wardName}.`);
     }
     setDutyModalOpen(false);
   };
@@ -658,6 +710,7 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
   if (section === 'duty') {
     const q = searchTerm.trim().toLowerCase();
     const filtered = allocations
+      .filter((a) => dutyRoleFilter === 'all' || (a.staffRole || 'doctor') === dutyRoleFilter)
       .filter((a) => shiftFilter === 'all' || a.status === shiftFilter)
       .filter(
         (a) =>
@@ -668,6 +721,8 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
           a.department.toLowerCase().includes(q)
       );
     const wardOptions = Array.from(new Set([...wards.map((w) => w.name), 'OPD Block', 'Emergency & Casualty', 'Operation Theatre']));
+    const doctorDuties = allocations.filter((a) => (a.staffRole || 'doctor') === 'doctor').length;
+    const nurseDuties = allocations.filter((a) => a.staffRole === 'nurse').length;
 
     return (
       <div className="space-y-4 sm:space-y-5 font-sans">
@@ -675,10 +730,10 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
           <div className="min-w-0">
             <h1 className="text-lg sm:text-2xl font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-              Duty Doctor Allocation
+              Duty Roster Allocation (Doctors &amp; Staff Nurses)
             </h1>
             <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Assign doctors to OPD, ICU, Emergency, and IPD wards shift-wise with live handover status.
+              Assign doctors and staff nurses to OPD, ICU, Emergency, OT, and IPD wards shift-wise with live handover status.
             </p>
           </div>
           <button
@@ -687,7 +742,7 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
             className="w-full sm:w-auto shrink-0 px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-sm font-medium inline-flex items-center justify-center gap-1.5"
           >
             <PlusCircle className="w-4 h-4" />
-            Allocate Duty Doctor
+            Allocate Duty Staff
           </button>
         </div>
 
@@ -699,22 +754,42 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-          <StatCard title="Total Allocations" value={allocations.length} subtitle="Active roster entries" icon={CalendarClock} color="blue" />
-          <StatCard title="On Duty Now" value={allocations.filter((a) => a.status === 'on_duty').length} subtitle="Currently active shifts" icon={Activity} color="emerald" />
+          <StatCard title="Doctor Duties" value={doctorDuties} subtitle={`${allocations.filter((a) => (a.staffRole || 'doctor') === 'doctor' && a.status === 'on_duty').length} on duty now`} icon={Stethoscope} color="blue" />
+          <StatCard title="Nurse Duties" value={nurseDuties} subtitle={`${allocations.filter((a) => a.staffRole === 'nurse' && a.status === 'on_duty').length} on duty now`} icon={Users} color="emerald" />
           <StatCard title="Night / On-Call" value={allocations.filter((a) => a.shift.includes('Night') || a.shift.includes('24h')).length} subtitle="24x7 emergency cover" icon={Clock} color="amber" />
           <StatCard title="Units Covered" value={new Set(allocations.map((a) => a.wardName)).size} subtitle="Wards & departments" icon={BedDouble} color="indigo" />
         </div>
 
         <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative w-full lg:max-w-sm">
-            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search doctor, ward, department..."
-              className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs"
-            />
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search doctor, nurse, ward..."
+                className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs"
+              />
+            </div>
+            <div className="inline-flex p-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg text-xs">
+              {([
+                { id: 'all' as const, label: 'All' },
+                { id: 'doctor' as const, label: 'Doctors' },
+                { id: 'nurse' as const, label: 'Staff Nurses' },
+              ]).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setDutyRoleFilter(r.id)}
+                  className={`px-3 py-1 rounded-md font-medium whitespace-nowrap ${
+                    dutyRoleFilter === r.id ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm' : 'text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="w-full lg:w-auto overflow-x-auto no-scrollbar">
             <div className="inline-flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs whitespace-nowrap">
@@ -745,6 +820,9 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] text-zinc-400">#{idx + 1}</span>
+                        <Badge variant={a.staffRole === 'nurse' ? 'success' : 'info'} size="sm">
+                          {a.staffRole === 'nurse' ? 'Staff Nurse' : 'Doctor'}
+                        </Badge>
                         <Badge variant={a.status === 'on_duty' ? 'success' : a.status === 'scheduled' ? 'info' : 'neutral'} size="sm">
                           {a.status.replace('_', ' ')}
                         </Badge>
@@ -770,7 +848,7 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
               <thead className="sticky top-0 z-10 bg-zinc-100 dark:bg-zinc-900 border-b-2 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 font-semibold uppercase text-[11px]">
                 <tr className="divide-x divide-zinc-200 dark:divide-zinc-800">
                   <th className="py-3 px-3 w-12 text-center">S.No</th>
-                  <th className="py-3 px-4">Doctor</th>
+                  <th className="py-3 px-4">Doctor / Staff Nurse</th>
                   <th className="py-3 px-3">Date</th>
                   <th className="py-3 px-3">Ward / Unit</th>
                   <th className="py-3 px-3">Duty Type</th>
@@ -787,7 +865,12 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
                     <tr key={a.id} className="divide-x divide-zinc-200/70 dark:divide-zinc-800/70 hover:bg-blue-50/30 dark:hover:bg-blue-950/20">
                       <td className="py-3 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
                       <td className="py-3 px-4">
-                        <p className="font-semibold text-zinc-900 dark:text-white">{a.doctorName}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-semibold text-zinc-900 dark:text-white">{a.doctorName}</p>
+                          <Badge variant={a.staffRole === 'nurse' ? 'success' : 'info'} size="sm">
+                            {a.staffRole === 'nurse' ? 'Nurse' : 'Doctor'}
+                          </Badge>
+                        </div>
                         <p className="text-[11px] text-zinc-500">{a.department}</p>
                       </td>
                       <td className="py-3 px-3 tabular-nums whitespace-nowrap">{formatDate(a.dutyDate)}</td>
@@ -816,24 +899,31 @@ export const DoctorRosterView: React.FC<DoctorRosterViewProps> = ({ section }) =
         <Modal
           isOpen={dutyModalOpen}
           onClose={() => setDutyModalOpen(false)}
-          title={editingDuty ? 'Update Duty Doctor Allocation' : 'Allocate Duty Doctor'}
-          subtitle="Assign shift, ward/unit, duty type, and handover status."
+          title={editingDuty ? 'Update Duty Roster Allocation' : 'Allocate Duty Doctor / Staff Nurse'}
+          subtitle="Assign doctor or staff nurse shift, ward/unit, duty type, and handover status."
           maxWidth="lg"
         >
           <form onSubmit={handleSaveDuty} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
-                <label className="block font-semibold mb-1">Doctor *</label>
+                <label className="block font-semibold mb-1">Doctor / Staff Nurse *</label>
                 <SearchableSelect
                   value={dutyForm.doctorId}
-                  onChange={(id) => setDutyForm({ ...dutyForm, doctorId: id })}
-                  placeholder="Select doctor..."
-                  searchPlaceholder="Search doctor..."
+                  onChange={(id) => {
+                    const picked = rosterStaff.find((s) => s.id === id);
+                    setDutyForm({
+                      ...dutyForm,
+                      doctorId: id,
+                      dutyType: picked?.role === 'nurse' ? 'Ward Nursing' : dutyForm.dutyType,
+                    });
+                  }}
+                  placeholder="Select doctor or staff nurse..."
+                  searchPlaceholder="Search name, role or department..."
                   buttonClassName="py-2 text-xs"
-                  options={doctors.map((d) => ({
-                    value: d.id,
-                    label: getDoctorDisplayName(d),
-                    sublabel: d.departmentName || d.specialization,
+                  options={rosterStaff.map((s) => ({
+                    value: s.id,
+                    label: `${getStaffRosterDisplayName(s)} (${s.role === 'nurse' ? 'Staff Nurse' : 'Doctor'})`,
+                    sublabel: s.departmentName || s.specialization || s.designation,
                   }))}
                 />
               </div>

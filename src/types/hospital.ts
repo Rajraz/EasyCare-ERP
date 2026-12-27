@@ -195,6 +195,8 @@ export interface Patient {
   emergencyContactPhone: string;
   insuranceProvider: string;
   insurancePolicyNumber: string;
+  referredDoctorName?: string;
+  referredHospitalName?: string;
   registeredDate: string;
 }
 
@@ -229,6 +231,8 @@ export type AppointmentStatus = 'scheduled' | 'checked_in' | 'in_consultation' |
 export interface ConsultationDraft {
   chiefComplaints?: string;
   diagnosis?: string;
+  referredDoctorName?: string;
+  referredHospitalName?: string;
   clinicalNotes?: string;
   selectedAllergies?: string[];
   personalHabits?: string[];
@@ -340,6 +344,8 @@ export interface PharmacyItem {
   reorderLevel: number;
   unitPrice: number; // MRP in INR
   hsnCode?: string;
+  dose?: string;
+  tabletsPerStrip?: number;
   supplier: string;
 }
 
@@ -538,6 +544,11 @@ export interface PurchaseOrderItem {
   id: string;
   itemName: string;
   category: 'Pharmaceuticals' | 'Surgical Consumables' | 'Lab Reagents' | 'Biomedical Equipment' | 'Facility Supplies';
+  hsnCode?: string;
+  dose?: string;
+  stripQty?: number;
+  tabletsPerStrip?: number;
+  tabletQty?: number;
   quantity: number;
   unit: string;
   unitPrice: number;
@@ -575,6 +586,11 @@ export interface GrnItem {
   id: string;
   poItemId?: string;
   itemName: string;
+  hsnCode?: string;
+  dose?: string;
+  stripQty?: number;
+  tabletsPerStrip?: number;
+  tabletQty?: number;
   orderedQty: number;
   receivedQty: number;
   acceptedQty: number;

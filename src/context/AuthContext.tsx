@@ -1,12 +1,23 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { UserRole, Staff, MasterUser } from '../types/hospital';
 import { useHospital } from './HospitalContext';
+
+export interface AuthSession {
+  userId: string;
+  token: string;
+  issuedAt: number;
+  expiresAt: number;
+}
 
 export interface AuthContextType {
   isAuthenticated: boolean;
   currentUser: Staff & Partial<MasterUser>;
   currentMasterUser: MasterUser | null;
   currentRole: UserRole;
+  sessionToken: string | null;
+  sessionExpiresAt: number | null;
+  sessionRemainingSeconds: number;
+  extendSession: () => void;
   login: (usernameOrEmail: string, password: string) => { success: boolean; message?: string };
   logout: () => void;
   switchRole: (role: UserRole) => void;
@@ -55,8 +66,70 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, string[]> = {
   accountant: ['dashboard', 'billing', 'finance', 'reports', 'hrm', 'my_hrm', 'masters'],
 };
 
-const AUTH_STORAGE_KEY = 'hosperp_auth_session_user_id';
+const AUTH_STORAGE_KEY = 'hosperp_auth_session_user_id'; // legacy key (migrated/cleared)
+const AUTH_SESSION_KEY = 'hosperp_auth_session_v1';
 const ROLE_PERMS_STORAGE_KEY = 'hosperp_role_permissions_v1';
+const SESSION_TTL_MS = 60 * 60 * 1000; // 60 minutes
+
+const generateSessionToken = (): string => {
+  try {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `tok_${hex}`;
+  } catch {
+    return `tok_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 14)}`;
+  }
+};
+
+const readStoredSession = (): { session: AuthSession | null; expired: boolean } => {
+  try {
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return { session: null, expired: false };
+    const parsed = JSON.parse(raw) as Partial<AuthSession>;
+    if (
+      !parsed ||
+      typeof parsed.userId !== 'string' ||
+      !parsed.userId ||
+      typeof parsed.token !== 'string' ||
+      !parsed.token ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      localStorage.removeItem(AUTH_SESSION_KEY);
+      return { session: null, expired: false };
+    }
+    if (Date.now() >= parsed.expiresAt) {
+      localStorage.removeItem(AUTH_SESSION_KEY);
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      return { session: null, expired: true };
+    }
+    return {
+      session: {
+        userId: parsed.userId,
+        token: parsed.token,
+        issuedAt: typeof parsed.issuedAt === 'number' ? parsed.issuedAt : Date.now(),
+        expiresAt: parsed.expiresAt,
+      },
+      expired: false,
+    };
+  } catch {
+    return { session: null, expired: false };
+  }
+};
+
+const writeStoredSession = (session: AuthSession | null) => {
+  try {
+    if (session) {
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+      localStorage.setItem(AUTH_STORAGE_KEY, session.userId);
+    } else {
+      localStorage.removeItem(AUTH_SESSION_KEY);
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
+  } catch (e) {
+    console.error(e);
+  }
+};
 
 const loadRolePermissions = (): Record<UserRole, string[]> => {
   try {
@@ -82,16 +155,97 @@ const loadRolePermissions = (): Record<UserRole, string[]> => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { masterUsers, staff, updateMasterUser } = useHospital();
 
-  const [sessionUserId, setSessionUserId] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(AUTH_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
-
-  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [initialRead] = useState(() => readStoredSession());
+  const [session, setSession] = useState<AuthSession | null>(initialRead.session);
+  const [sessionError, setSessionError] = useState<string | null>(
+    initialRead.expired
+      ? 'Session Expired: Your session token has expired. Please sign in again to continue.'
+      : null
+  );
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [rolePermissions, setRolePermissions] = useState<Record<UserRole, string[]>>(loadRolePermissions);
+
+  const sessionUserId = session?.userId || null;
+
+  const invalidateSession = useCallback((message?: string) => {
+    setSession(null);
+    writeStoredSession(null);
+    if (message) setSessionError(message);
+  }, []);
+
+  // Re-validate active token against localStorage (shared across all browser tabs)
+  const validateActiveToken = useCallback(() => {
+    const { session: latest, expired } = readStoredSession();
+    if (expired) {
+      invalidateSession('Session Expired: Your session token has expired. Please sign in again to continue.');
+      return;
+    }
+    if (!latest) {
+      setSession((prev) => {
+        if (prev) return null;
+        return prev;
+      });
+      return;
+    }
+    setSession((prev) => {
+      if (!prev || prev.token !== latest.token || prev.userId !== latest.userId || prev.expiresAt !== latest.expiresAt) {
+        setSessionError(null);
+        return latest;
+      }
+      return prev;
+    });
+  }, [invalidateSession]);
+
+  // Cross-tab synchronization via storage event + focus/visibility validation
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTH_SESSION_KEY || e.key === AUTH_STORAGE_KEY || e.key === null) {
+        validateActiveToken();
+      } else if (e.key === ROLE_PERMS_STORAGE_KEY && e.newValue) {
+        setRolePermissions(loadRolePermissions());
+      }
+    };
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        validateActiveToken();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [validateActiveToken]);
+
+  // Live countdown ticker & exact auto-logout when session token expires
+  useEffect(() => {
+    if (!session) return;
+    const msLeft = session.expiresAt - Date.now();
+    if (msLeft <= 0) {
+      invalidateSession('Session Expired: Your session token has expired. Please sign in again to continue.');
+      return;
+    }
+    const expiryTimer = window.setTimeout(() => {
+      invalidateSession('Session Expired: Your session token has expired. Please sign in again to continue.');
+    }, msLeft);
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now >= session.expiresAt) {
+        invalidateSession('Session Expired: Your session token has expired. Please sign in again to continue.');
+      } else {
+        // Also ensure token still matches localStorage across tabs
+        validateActiveToken();
+      }
+    }, 1000);
+    return () => {
+      window.clearTimeout(expiryTimer);
+      window.clearInterval(interval);
+    };
+  }, [session, invalidateSession, validateActiveToken]);
 
   useEffect(() => {
     try {
@@ -113,35 +267,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (sessionUserId && currentMasterUser) {
       if (currentMasterUser.status === 'inactive') {
-        setSessionError(`Session Ended: Your account (${currentMasterUser.username}) has been marked INACTIVE by administrator. Login is disabled.`);
-        setSessionUserId(null);
-        try {
-          localStorage.removeItem(AUTH_STORAGE_KEY);
-        } catch (e) {
-          console.error(e);
-        }
+        invalidateSession(`Session Ended: Your account (${currentMasterUser.username}) has been marked INACTIVE by administrator. Login is disabled.`);
       } else if (!currentMasterUser.allowWebAccess) {
-        setSessionError(`Session Ended: Web Access has been revoked for account (${currentMasterUser.username}). Only Mobile App access is permitted.`);
-        setSessionUserId(null);
-        try {
-          localStorage.removeItem(AUTH_STORAGE_KEY);
-        } catch (e) {
-          console.error(e);
-        }
+        invalidateSession(`Session Ended: Web Access has been revoked for account (${currentMasterUser.username}). Only Mobile App access is permitted.`);
       } else {
         // Keep role in sync with master user unless user switches it explicitly
         setCurrentRole(currentMasterUser.role);
       }
     } else if (sessionUserId && !currentMasterUser) {
       // User was deleted
-      setSessionUserId(null);
-      try {
-        localStorage.removeItem(AUTH_STORAGE_KEY);
-      } catch (e) {
-        console.error(e);
-      }
+      invalidateSession('Session Ended: Your user account no longer exists.');
     }
-  }, [sessionUserId, currentMasterUser]);
+  }, [sessionUserId, currentMasterUser, invalidateSession]);
 
   // Construct staff-compatible currentUser
   const currentUser: Staff & Partial<MasterUser> = useMemo(() => {
@@ -248,14 +385,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // Login successful
-    setSessionUserId(foundUser.id);
+    // Login successful — issue shared session token valid across all open browser tabs
+    const now = Date.now();
+    const newSession: AuthSession = {
+      userId: foundUser.id,
+      token: generateSessionToken(),
+      issuedAt: now,
+      expiresAt: now + SESSION_TTL_MS,
+    };
+    setSession(newSession);
+    setNowTick(now);
     setCurrentRole(foundUser.role);
-    try {
-      localStorage.setItem(AUTH_STORAGE_KEY, foundUser.id);
-    } catch (e) {
-      console.error(e);
-    }
+    writeStoredSession(newSession);
 
     // Update lastLogin timestamp
     const nowTimeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -265,13 +406,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
-    setSessionUserId(null);
+    invalidateSession();
     setSessionError(null);
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch (e) {
-      console.error(e);
+  };
+
+  // Renew expiry on the SAME active token (broadcasts automatically to all open tabs via storage event)
+  const extendSession = () => {
+    if (!session) return;
+    const now = Date.now();
+    if (now >= session.expiresAt) {
+      invalidateSession('Session Expired: Your session token has expired. Please sign in again to continue.');
+      return;
     }
+    const renewed: AuthSession = {
+      ...session,
+      expiresAt: now + SESSION_TTL_MS,
+    };
+    setSession(renewed);
+    setNowTick(now);
+    writeStoredSession(renewed);
   };
 
   const switchRole = (role: UserRole) => {
@@ -318,7 +471,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessionError(null);
   };
 
-  const isAuthenticated = Boolean(sessionUserId && currentMasterUser && currentMasterUser.status === 'active' && currentMasterUser.allowWebAccess);
+  const sessionRemainingSeconds = session
+    ? Math.max(0, Math.floor((session.expiresAt - nowTick) / 1000))
+    : 0;
+
+  const isAuthenticated = Boolean(
+    session &&
+      session.token &&
+      Date.now() < session.expiresAt &&
+      currentMasterUser &&
+      currentMasterUser.status === 'active' &&
+      currentMasterUser.allowWebAccess
+  );
 
   return (
     <AuthContext.Provider
@@ -327,6 +491,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         currentMasterUser,
         currentRole,
+        sessionToken: session?.token || null,
+        sessionExpiresAt: session?.expiresAt || null,
+        sessionRemainingSeconds,
+        extendSession,
         login,
         logout,
         switchRole,

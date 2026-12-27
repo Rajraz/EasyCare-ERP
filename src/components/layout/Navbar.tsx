@@ -17,6 +17,8 @@ import {
   Search,
   Moon,
   Sun,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useHospital } from '../../context/HospitalContext';
@@ -54,7 +56,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectModule,
   onToggleMobileMenu,
 }) => {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, logout, sessionToken, sessionRemainingSeconds, extendSession } = useAuth();
+  const formatSessionTimer = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
   const { staff, attendance, clockInStaff, clockOutStaff } = useHospital();
   const { theme, toggleTheme } = useThemeMode();
   const [userProfileMenuOpen, setUserProfileMenuOpen] = useState(false);
@@ -269,6 +276,44 @@ export const Navbar: React.FC<NavbarProps> = ({
                       Web ERP
                     </span>
                   </div>
+                  {sessionToken && (
+                    <div className="mt-2 pt-2 border-t border-zinc-200 dark:border-zinc-700 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-mono text-zinc-500 dark:text-zinc-400 truncate" title={sessionToken}>
+                          Token: {sessionToken.slice(0, 8)}…{sessionToken.slice(-4)}
+                        </span>
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            sessionRemainingSeconds <= 60
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : sessionRemainingSeconds <= 300
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {formatSessionTimer(sessionRemainingSeconds)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => extendSession()}
+                          className="flex-1 px-2 py-1 rounded bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-[10px] font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1"
+                        >
+                          <RefreshCw className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                          Extend Session
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.open(window.location.href, '_blank')}
+                          className="flex-1 px-2 py-1 rounded bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-[10px] font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1"
+                        >
+                          <ExternalLink className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          New Tab
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="px-2 py-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 space-y-1.5">

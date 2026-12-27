@@ -28,6 +28,9 @@ import {
   Eye,
   Stethoscope,
   RotateCcw,
+  ClipboardCheck,
+  XCircle,
+  ArrowLeftRight,
 } from 'lucide-react';
 import Button from '@mui/material/Button';
 import Tabs from '@mui/material/Tabs';
@@ -36,6 +39,7 @@ import Chip from '@mui/material/Chip';
 import Tooltip from '@mui/material/Tooltip';
 import MuiBadge from '@mui/material/Badge';
 import { useHospital } from '../../context/HospitalContext';
+import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
   PharmacyItem,
@@ -72,9 +76,267 @@ export const PharmacyView: React.FC = () => {
     staff,
     hospitalProfile,
   } = useHospital();
+  const { currentRole, currentUser } = useAuth();
   const { showNotification } = useNotification();
+  const isAdmin = currentRole === 'super_admin';
+  const actorName = `${currentUser.firstName} ${currentUser.lastName}`.trim() || currentUser.username || 'User';
 
-  const [activeTab, setActiveTab] = useState<'prescriptions' | 'billing' | 'history' | 'returns' | 'inventory'>('prescriptions');
+  const [activeTab, setActiveTab] = useState<'prescriptions' | 'billing' | 'history' | 'returns' | 'inventory' | 'stock_requests'>(() => {
+    try {
+      const requested = sessionStorage.getItem('hosperp_pharmacy_initial_tab');
+      if (requested === 'stock_requests' || requested === 'inventory' || requested === 'returns' || requested === 'history' || requested === 'billing' || requested === 'prescriptions') {
+        sessionStorage.removeItem('hosperp_pharmacy_initial_tab');
+        return requested;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'prescriptions';
+  });
+
+  // Inventory Update Requests (User Request → Admin Approve → Admin Reversal)
+  type InventoryRequestType = 'add' | 'reduce' | 'write_off';
+  type InventoryRequestStatus = 'pending' | 'approved' | 'rejected' | 'reversed';
+  type InventoryUpdateRequest = {
+    id: string;
+    requestNumber: string;
+    pharmacyItemId: string;
+    medicineName: string;
+    batchNumber: string;
+    dosageForm: string;
+    requestType: InventoryRequestType;
+    quantity: number;
+    requestedDelta: number;
+    appliedDelta?: number;
+    stockAtRequest: number;
+    stockBeforeApproval?: number;
+    stockAfterApproval?: number;
+    stockBeforeReversal?: number;
+    stockAfterReversal?: number;
+    reason: string;
+    remarks?: string;
+    status: InventoryRequestStatus;
+    requestedBy: string;
+    requestedByRole: string;
+    requestedAt: string;
+    approvedBy?: string;
+    approvedAt?: string;
+    rejectedBy?: string;
+    rejectedAt?: string;
+    rejectionReason?: string;
+    reversedBy?: string;
+    reversedAt?: string;
+    reversalReason?: string;
+  };
+  const INV_REQ_KEY = 'hosperp_inventory_update_requests_v1';
+  const [inventoryRequests, setInventoryRequests] = useState<InventoryUpdateRequest[]>(() => {
+    try {
+      const raw = localStorage.getItem(INV_REQ_KEY);
+      return raw ? (JSON.parse(raw) as InventoryUpdateRequest[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(INV_REQ_KEY, JSON.stringify(inventoryRequests));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [inventoryRequests]);
+
+  const [invReqStatusFilter, setInvReqStatusFilter] = useState<'all' | InventoryRequestStatus>('all');
+  const [invReqSearch, setInvReqSearch] = useState('');
+  const [isInvReqModalOpen, setIsInvReqModalOpen] = useState(false);
+  const [invReqItemId, setInvReqItemId] = useState('');
+  const [invReqType, setInvReqType] = useState<InventoryRequestType>('add');
+  const [invReqQty, setInvReqQty] = useState<number>(10);
+  const [invReqReason, setInvReqReason] = useState('Physical Stock Count Variance');
+  const [invReqRemarks, setInvReqRemarks] = useState('');
+  const [reversingReq, setReversingReq] = useState<InventoryUpdateRequest | null>(null);
+  const [reversalReason, setReversalReason] = useState('');
+  const [rejectingReq, setRejectingReq] = useState<InventoryUpdateRequest | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+
+  const openInventoryRequestModal = (itemId?: string) => {
+    setInvReqItemId(itemId || pharmacyItems[0]?.id || '');
+    setInvReqType('add');
+    setInvReqQty(10);
+    setInvReqReason('Physical Stock Count Variance');
+    setInvReqRemarks('');
+    setIsInvReqModalOpen(true);
+  };
+
+  const handleSubmitInventoryRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    const item = pharmacyItems.find((m) => m.id === invReqItemId);
+    if (!item) {
+      showNotification('Please select a medicine item.', 'error');
+      return;
+    }
+    const qty = Math.floor(Number(invReqQty) || 0);
+    if (qty <= 0) {
+      showNotification('Enter a valid quantity greater than zero.', 'error');
+      return;
+    }
+    const delta = invReqType === 'add' ? qty : -qty;
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const newReq: InventoryUpdateRequest = {
+      id: `invreq-${Date.now()}`,
+      requestNumber: `STK-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`,
+      pharmacyItemId: item.id,
+      medicineName: item.name,
+      batchNumber: item.batchNumber || '—',
+      dosageForm: item.dosageForm,
+      requestType: invReqType,
+      quantity: qty,
+      requestedDelta: delta,
+      stockAtRequest: item.stockQuantity,
+      reason: invReqReason.trim() || 'Manual Stock Adjustment',
+      remarks: invReqRemarks.trim() || undefined,
+      status: 'pending',
+      requestedBy: actorName,
+      requestedByRole: currentRole.replace(/_/g, ' '),
+      requestedAt: nowLabel,
+    };
+    setInventoryRequests((prev) => [newReq, ...prev]);
+    setIsInvReqModalOpen(false);
+    setActiveTab('stock_requests');
+    showNotification(`Inventory update request ${newReq.requestNumber} submitted for admin approval.`, 'success');
+  };
+
+  const handleApproveInventoryRequest = (req: InventoryUpdateRequest) => {
+    if (!isAdmin || req.status !== 'pending') return;
+    const item = pharmacyItems.find((m) => m.id === req.pharmacyItemId);
+    if (!item) {
+      showNotification('Medicine item not found in formulary.', 'error');
+      return;
+    }
+    const beforeStock = item.stockQuantity;
+    const afterStock = Math.max(0, beforeStock + req.requestedDelta);
+    const appliedDelta = afterStock - beforeStock;
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    updatePharmacyStock(item.id, req.requestedDelta);
+    setInventoryRequests((prev) =>
+      prev.map((r) =>
+        r.id === req.id
+          ? {
+              ...r,
+              status: 'approved',
+              appliedDelta,
+              stockBeforeApproval: beforeStock,
+              stockAfterApproval: afterStock,
+              approvedBy: actorName,
+              approvedAt: nowLabel,
+            }
+          : r
+      )
+    );
+    showNotification(
+      `Approved ${req.requestNumber}: ${item.name} stock updated (${beforeStock} → ${afterStock}).`,
+      'success'
+    );
+  };
+
+  const handleConfirmRejectInventoryRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !rejectingReq || rejectingReq.status !== 'pending') return;
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    setInventoryRequests((prev) =>
+      prev.map((r) =>
+        r.id === rejectingReq.id
+          ? {
+              ...r,
+              status: 'rejected',
+              rejectedBy: actorName,
+              rejectedAt: nowLabel,
+              rejectionReason: rejectionReason.trim() || 'Rejected by Admin',
+            }
+          : r
+      )
+    );
+    showNotification(`Rejected request ${rejectingReq.requestNumber}. Stock unchanged.`, 'warning');
+    setRejectingReq(null);
+    setRejectionReason('');
+  };
+
+  const handleConfirmReverseInventoryRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !reversingReq || reversingReq.status !== 'approved') return;
+    const item = pharmacyItems.find((m) => m.id === reversingReq.pharmacyItemId);
+    if (!item) {
+      showNotification('Medicine item not found in formulary.', 'error');
+      return;
+    }
+    const effectiveApplied = reversingReq.appliedDelta ?? reversingReq.requestedDelta;
+    const reverseDelta = -effectiveApplied;
+    const beforeReversal = item.stockQuantity;
+    const afterReversal = Math.max(0, beforeReversal + reverseDelta);
+    const nowLabel = new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    updatePharmacyStock(item.id, reverseDelta);
+    setInventoryRequests((prev) =>
+      prev.map((r) =>
+        r.id === reversingReq.id
+          ? {
+              ...r,
+              status: 'reversed',
+              stockBeforeReversal: beforeReversal,
+              stockAfterReversal: afterReversal,
+              reversedBy: actorName,
+              reversedAt: nowLabel,
+              reversalReason: reversalReason.trim() || 'Admin stock reversal',
+            }
+          : r
+      )
+    );
+    showNotification(
+      `Reversed ${reversingReq.requestNumber}: ${item.name} stock reverted (${beforeReversal} → ${afterReversal}).`,
+      'warning'
+    );
+    setReversingReq(null);
+    setReversalReason('');
+  };
+
+  const pendingInvReqCount = inventoryRequests.filter((r) => r.status === 'pending').length;
+  const approvedInvReqCount = inventoryRequests.filter((r) => r.status === 'approved').length;
+  const reversedInvReqCount = inventoryRequests.filter((r) => r.status === 'reversed').length;
+  const rejectedInvReqCount = inventoryRequests.filter((r) => r.status === 'rejected').length;
+  const filteredInvRequests = inventoryRequests.filter((r) => {
+    if (invReqStatusFilter !== 'all' && r.status !== invReqStatusFilter) return false;
+    const q = invReqSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.requestNumber.toLowerCase().includes(q) ||
+      r.medicineName.toLowerCase().includes(q) ||
+      r.batchNumber.toLowerCase().includes(q) ||
+      r.requestedBy.toLowerCase().includes(q) ||
+      r.reason.toLowerCase().includes(q)
+    );
+  });
 
   // Customer Sales Returns (Tablets / Medicines Return)
   type CustomerReturnRecord = {
@@ -664,6 +926,16 @@ export const PharmacyView: React.FC = () => {
             Icon: Package,
             badge: String(pharmacyItems.length),
             badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-400',
+          },
+          {
+            id: 'stock_requests' as const,
+            label: 'Stock Update Requests',
+            Icon: ClipboardCheck,
+            badge: pendingInvReqCount > 0 ? `${pendingInvReqCount} Pending` : String(inventoryRequests.length),
+            badgeClass:
+              pendingInvReqCount > 0
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
           },
         ].map(({ id, label, Icon, badge, badgeClass }) => {
           const isActive = activeTab === id;
@@ -1328,9 +1600,19 @@ export const PharmacyView: React.FC = () => {
                   className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 />
               </div>
-              <span className="text-xs px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums self-start sm:self-auto">
-                {filteredItems.length} item{filteredItems.length === 1 ? '' : 's'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => openInventoryRequestModal()}
+                  className="px-3.5 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1.5"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  Request Stock Update
+                </button>
+                <span className="text-xs px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 tabular-nums">
+                  {filteredItems.length} item{filteredItems.length === 1 ? '' : 's'}
+                </span>
+              </div>
             </div>
 
             {/* Clickable Stock & Expiry Filter Pills */}
@@ -1404,7 +1686,7 @@ export const PharmacyView: React.FC = () => {
                   <th className="py-3 px-4">Batch # &amp; Expiry</th>
                   <th className="py-3 px-4">Stock Level</th>
                   <th className="py-3 px-4">MRP Rate (₹)</th>
-                  <th className="py-3 px-4 text-right">Quick Restock</th>
+                  <th className="py-3 px-4 text-right">Stock Update</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -1510,13 +1792,11 @@ export const PharmacyView: React.FC = () => {
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => {
-                            updatePharmacyStock(med.id, 50);
-                            showNotification(`Restocked 50 strips of ${med.name}`, 'success');
-                          }}
-                          className="px-3 py-1.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-xs font-medium transition-colors"
+                          onClick={() => openInventoryRequestModal(med.id)}
+                          className="px-3 py-1.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 text-xs font-medium transition-colors inline-flex items-center gap-1.5"
                         >
-                          +50 Strips
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          Request Update
                         </button>
                       </td>
                     </tr>
@@ -1525,6 +1805,304 @@ export const PharmacyView: React.FC = () => {
                 )}
               </tbody>
             </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Inventory Update Requests (User Request → Admin Approve → Admin Reversal) */}
+      {activeTab === 'stock_requests' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Pending Approval"
+              value={pendingInvReqCount}
+              subtitle="awaiting admin review"
+              icon={Clock}
+              color="amber"
+              onClick={() => setInvReqStatusFilter('pending')}
+            />
+            <StatCard
+              title="Approved"
+              value={approvedInvReqCount}
+              subtitle="applied to inventory"
+              icon={CheckCircle2}
+              color="emerald"
+              onClick={() => setInvReqStatusFilter('approved')}
+            />
+            <StatCard
+              title="Reversed"
+              value={reversedInvReqCount}
+              subtitle="reverted by admin"
+              icon={RotateCcw}
+              color="purple"
+              onClick={() => setInvReqStatusFilter('reversed')}
+            />
+            <StatCard
+              title="Rejected"
+              value={rejectedInvReqCount}
+              subtitle="no stock change"
+              icon={XCircle}
+              color="rose"
+              onClick={() => setInvReqStatusFilter('rejected')}
+            />
+          </div>
+
+          <div className="bg-white dark:bg-zinc-950 p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative w-full sm:w-80">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={invReqSearch}
+                  onChange={(e) => setInvReqSearch(e.target.value)}
+                  placeholder="Search request #, medicine, batch, user..."
+                  className="w-full pl-9 pr-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => openInventoryRequestModal()}
+                className="px-4 py-2 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                <PlusCircle className="w-4 h-4" />
+                New Update Request
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-1 rounded-lg text-xs">
+                {([
+                  { id: 'all', label: 'All', count: inventoryRequests.length },
+                  { id: 'pending', label: 'Pending', count: pendingInvReqCount },
+                  { id: 'approved', label: 'Approved', count: approvedInvReqCount },
+                  { id: 'reversed', label: 'Reversed', count: reversedInvReqCount },
+                  { id: 'rejected', label: 'Rejected', count: rejectedInvReqCount },
+                ] as const).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setInvReqStatusFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                      invReqStatusFilter === pill.id
+                        ? 'bg-white dark:bg-zinc-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-700/70 text-zinc-700 dark:text-zinc-300 tabular-nums">
+                      {pill.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                {isAdmin
+                  ? 'Admin mode: You can Approve, Reject, or Reverse approved stock updates.'
+                  : 'User mode: Requests require Admin approval to update inventory.'}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-auto max-h-[calc(100vh-360px)] min-h-[260px]">
+              <table className="w-full text-left text-xs min-w-[980px]">
+                <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 font-medium uppercase tracking-wider text-[11px] shadow-[inset_0_-1px_0_#e4e4e7] dark:shadow-[inset_0_-1px_0_#27272a]">
+                  <tr>
+                    <th className="py-3 px-3 w-12 text-center">S.No</th>
+                    <th className="py-3 px-4">Request #</th>
+                    <th className="py-3 px-4">Medicine &amp; Batch</th>
+                    <th className="py-3 px-4">Change Qty</th>
+                    <th className="py-3 px-4">Stock Impact</th>
+                    <th className="py-3 px-4">Reason &amp; Requested By</th>
+                    <th className="py-3 px-4">Status &amp; Audit</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {filteredInvRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-14 px-4 text-center">
+                        <ClipboardCheck className="w-8 h-8 text-zinc-300 dark:text-zinc-700 mx-auto mb-2" />
+                        <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                          No inventory update requests found
+                        </p>
+                        <p className="text-xs text-zinc-500 mt-0.5">
+                          Submit a request to add, reduce, or write off stock. Admin approval updates live inventory.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredInvRequests.map((req, idx) => {
+                      const liveItem = pharmacyItems.find((m) => m.id === req.pharmacyItemId);
+                      const isPositive = req.requestedDelta > 0;
+                      const unitLabel =
+                        req.dosageForm.toLowerCase().includes('tab') || req.dosageForm.toLowerCase().includes('cap')
+                          ? 'tabs'
+                          : 'units';
+                      return (
+                        <tr key={req.id} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50">
+                          <td className="py-3.5 px-3 text-center text-zinc-500 tabular-nums">{idx + 1}</td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <p className="font-mono font-semibold text-blue-700 dark:text-blue-400">
+                              {req.requestNumber}
+                            </p>
+                            <p className="text-[10px] text-zinc-500 tabular-nums mt-0.5">{req.requestedAt}</p>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <p className="font-medium text-zinc-900 dark:text-white">{req.medicineName}</p>
+                            <p className="text-[10px] font-mono text-zinc-500">Batch: {req.batchNumber}</p>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded font-semibold tabular-nums ${
+                                isPositive
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
+                              }`}
+                            >
+                              {isPositive ? `+${req.quantity}` : `-${req.quantity}`} {unitLabel}
+                            </span>
+                            <p className="text-[10px] text-zinc-500 mt-0.5 capitalize">
+                              {req.requestType === 'add'
+                                ? 'Add Stock'
+                                : req.requestType === 'write_off'
+                                ? 'Damaged / Expired'
+                                : 'Reduce Stock'}
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap tabular-nums">
+                            {req.status === 'pending' && (
+                              <div className="text-zinc-600 dark:text-zinc-300">
+                                <span className="font-semibold">{liveItem?.stockQuantity ?? req.stockAtRequest}</span>
+                                <span className="text-zinc-400 mx-1">→</span>
+                                <span className="font-semibold text-blue-700 dark:text-blue-400">
+                                  {Math.max(0, (liveItem?.stockQuantity ?? req.stockAtRequest) + req.requestedDelta)}
+                                </span>
+                                <p className="text-[10px] text-zinc-500">projected on approval</p>
+                              </div>
+                            )}
+                            {req.status === 'approved' && (
+                              <div className="text-emerald-700 dark:text-emerald-400">
+                                <span>{req.stockBeforeApproval}</span>
+                                <span className="mx-1">→</span>
+                                <span className="font-bold">{req.stockAfterApproval}</span>
+                                <p className="text-[10px] text-zinc-500">applied ({(req.appliedDelta ?? req.requestedDelta) >= 0 ? '+' : ''}{req.appliedDelta ?? req.requestedDelta})</p>
+                              </div>
+                            )}
+                            {req.status === 'reversed' && (
+                              <div className="text-purple-700 dark:text-purple-300">
+                                <span>{req.stockBeforeReversal}</span>
+                                <span className="mx-1">→</span>
+                                <span className="font-bold">{req.stockAfterReversal}</span>
+                                <p className="text-[10px] text-zinc-500">
+                                  reverted (was {req.stockBeforeApproval} → {req.stockAfterApproval})
+                                </p>
+                              </div>
+                            )}
+                            {req.status === 'rejected' && (
+                              <span className="text-zinc-500">Unchanged ({req.stockAtRequest})</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <p className="font-medium text-zinc-800 dark:text-zinc-200">{req.reason}</p>
+                            {req.remarks && <p className="text-[10px] text-zinc-500">{req.remarks}</p>}
+                            <p className="text-[10px] text-zinc-500 mt-0.5">
+                              By <span className="font-medium text-zinc-700 dark:text-zinc-300">{req.requestedBy}</span> ({req.requestedByRole})
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {req.status === 'pending' && <Badge variant="warning" size="sm">Pending</Badge>}
+                            {req.status === 'approved' && (
+                              <div className="space-y-0.5">
+                                <Badge variant="success" size="sm">Approved</Badge>
+                                <p className="text-[10px] text-zinc-500">
+                                  {req.approvedBy} · {req.approvedAt}
+                                </p>
+                              </div>
+                            )}
+                            {req.status === 'reversed' && (
+                              <div className="space-y-0.5">
+                                <Badge variant="info" size="sm">Reversed</Badge>
+                                <p className="text-[10px] text-zinc-500">
+                                  {req.reversedBy} · {req.reversedAt}
+                                </p>
+                                {req.reversalReason && (
+                                  <p className="text-[10px] text-purple-700 dark:text-purple-300">
+                                    Reason: {req.reversalReason}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {req.status === 'rejected' && (
+                              <div className="space-y-0.5">
+                                <Badge variant="danger" size="sm">Rejected</Badge>
+                                <p className="text-[10px] text-zinc-500">
+                                  {req.rejectedBy} · {req.rejectedAt}
+                                </p>
+                                {req.rejectionReason && (
+                                  <p className="text-[10px] text-rose-600 dark:text-rose-400">
+                                    Reason: {req.rejectionReason}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            {req.status === 'pending' && isAdmin && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleApproveInventoryRequest(req)}
+                                  className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium inline-flex items-center gap-1"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectingReq(req);
+                                    setRejectionReason('');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 text-[11px] font-medium"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            )}
+                            {req.status === 'pending' && !isAdmin && (
+                              <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                                Awaiting Admin
+                              </span>
+                            )}
+                            {req.status === 'approved' && isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReversingReq(req);
+                                  setReversalReason('');
+                                }}
+                                className="px-2.5 py-1.5 rounded-md border border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-950/70 text-[11px] font-medium inline-flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Reverse
+                              </button>
+                            )}
+                            {req.status === 'approved' && !isAdmin && (
+                              <span className="text-[11px] text-zinc-400">Locked</span>
+                            )}
+                            {(req.status === 'reversed' || req.status === 'rejected') && (
+                              <span className="text-[11px] text-zinc-400">Closed</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -2884,6 +3462,237 @@ export const PharmacyView: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Submit Inventory Update Request */}
+      <Modal
+        isOpen={isInvReqModalOpen}
+        onClose={() => setIsInvReqModalOpen(false)}
+        title="Inventory Update Request"
+        subtitle="Submit a stock adjustment request. Live inventory updates only after Admin approval."
+        maxWidth="lg"
+      >
+        <form onSubmit={handleSubmitInventoryRequest} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+              Medicine / Inventory Item <span className="text-rose-500">*</span>
+            </label>
+            <SearchableSelect
+              value={invReqItemId}
+              onChange={setInvReqItemId}
+              placeholder="Select medicine..."
+              searchPlaceholder="Search medicine name, batch, HSN..."
+              options={pharmacyItems.map((m) => ({
+                value: m.id,
+                label: `${m.name}${m.dose ? ` (${m.dose})` : ''}`,
+                sublabel: `Batch: ${m.batchNumber} · Live Stock: ${m.stockQuantity} · HSN: ${m.hsnCode || '3004'}`,
+              }))}
+            />
+          </div>
+
+          {(() => {
+            const picked = pharmacyItems.find((m) => m.id === invReqItemId);
+            if (!picked) return null;
+            const delta = invReqType === 'add' ? Number(invReqQty || 0) : -Number(invReqQty || 0);
+            const projected = Math.max(0, picked.stockQuantity + delta);
+            return (
+              <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-500 block">Current Live Stock</span>
+                  <span className="text-sm font-bold text-zinc-900 dark:text-white">{picked.stockQuantity}</span>
+                </div>
+                <ArrowLeftRight className="w-4 h-4 text-zinc-400" />
+                <div className="text-right">
+                  <span className="text-[10px] uppercase text-zinc-500 block">Projected After Approval</span>
+                  <span className={`text-sm font-bold ${delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    {projected} ({delta >= 0 ? `+${delta}` : delta})
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                Adjustment Type <span className="text-rose-500">*</span>
+              </label>
+              <select
+                value={invReqType}
+                onChange={(e) => setInvReqType(e.target.value as InventoryRequestType)}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+              >
+                <option value="add">Add Stock (+)</option>
+                <option value="reduce">Reduce Stock (−)</option>
+                <option value="write_off">Damaged / Expired Write-off (−)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                Quantity (Tabs / Units) <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={invReqQty}
+                onChange={(e) => setInvReqQty(Math.max(1, Number(e.target.value)))}
+                className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md tabular-nums font-semibold text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+              Reason <span className="text-rose-500">*</span>
+            </label>
+            <select
+              value={invReqReason}
+              onChange={(e) => setInvReqReason(e.target.value)}
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+            >
+              <option value="Physical Stock Count Variance">Physical Stock Count Variance</option>
+              <option value="Opening Stock Correction">Opening Stock Correction</option>
+              <option value="Damaged / Broken Packing">Damaged / Broken Packing</option>
+              <option value="Expired Stock Write-off">Expired Stock Write-off</option>
+              <option value="Found Unrecorded Stock">Found Unrecorded Stock</option>
+              <option value="Supplier Sample / Bonus Stock">Supplier Sample / Bonus Stock</option>
+              <option value="Data Entry Mistake">Data Entry Mistake</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+              Remarks / Reference Note
+            </label>
+            <textarea
+              rows={2}
+              value={invReqRemarks}
+              onChange={(e) => setInvReqRemarks(e.target.value)}
+              placeholder="Optional note for admin reviewer (e.g., shelf count ref, batch photo note)..."
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+            />
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setIsInvReqModalOpen(false)}
+              className="w-full sm:w-auto px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-700 dark:text-zinc-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="w-full sm:w-auto px-5 py-2 bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white font-medium rounded-md"
+            >
+              Submit Request for Approval
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Admin Reject Inventory Request */}
+      <Modal
+        isOpen={Boolean(rejectingReq)}
+        onClose={() => setRejectingReq(null)}
+        title={`Reject Request · ${rejectingReq?.requestNumber || ''}`}
+        subtitle="Rejecting keeps live inventory unchanged and logs the reason."
+        maxWidth="md"
+      >
+        <form onSubmit={handleConfirmRejectInventoryRequest} className="space-y-4 text-xs">
+          <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            <p className="font-semibold text-zinc-900 dark:text-white">{rejectingReq?.medicineName}</p>
+            <p className="text-[11px] text-zinc-500 mt-0.5">
+              Requested change: {rejectingReq && (rejectingReq.requestedDelta > 0 ? `+${rejectingReq.quantity}` : `-${rejectingReq.quantity}`)} · By {rejectingReq?.requestedBy}
+            </p>
+          </div>
+          <div>
+            <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+              Rejection Reason *
+            </label>
+            <textarea
+              rows={2}
+              required
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder="Explain why this stock update request is rejected..."
+              className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <button type="button" onClick={() => setRejectingReq(null)} className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md">
+              Cancel
+            </button>
+            <button type="submit" className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-medium rounded-md">
+              Confirm Reject
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Admin Reverse Approved Inventory Update */}
+      <Modal
+        isOpen={Boolean(reversingReq)}
+        onClose={() => setReversingReq(null)}
+        title={`Reverse Approved Update · ${reversingReq?.requestNumber || ''}`}
+        subtitle="Reverts the previously approved stock quantity back in live inventory with audit tracking."
+        maxWidth="md"
+      >
+        {reversingReq && (() => {
+          const item = pharmacyItems.find((m) => m.id === reversingReq.pharmacyItemId);
+          const applied = reversingReq.appliedDelta ?? reversingReq.requestedDelta;
+          const reverseDelta = -applied;
+          const currentStock = item?.stockQuantity ?? reversingReq.stockAfterApproval ?? 0;
+          const afterReverse = Math.max(0, currentStock + reverseDelta);
+          const wouldClamp = currentStock + reverseDelta < 0;
+          return (
+            <form onSubmit={handleConfirmReverseInventoryRequest} className="space-y-4 text-xs">
+              <div className="p-3.5 rounded-lg bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 space-y-2 tabular-nums">
+                <p className="font-semibold text-purple-900 dark:text-purple-200">{reversingReq.medicineName}</p>
+                <p className="text-[11px] text-purple-800 dark:text-purple-300">
+                  Originally approved by {reversingReq.approvedBy}: {reversingReq.stockBeforeApproval} → {reversingReq.stockAfterApproval} ({applied >= 0 ? `+${applied}` : applied})
+                </p>
+                <div className="pt-2 border-t border-purple-200/70 dark:border-purple-800 flex items-center justify-between font-bold text-purple-900 dark:text-purple-100">
+                  <span>Reversal Effect Now</span>
+                  <span>
+                    {currentStock} → {afterReverse} ({reverseDelta >= 0 ? `+${reverseDelta}` : reverseDelta})
+                  </span>
+                </div>
+              </div>
+
+              {wouldClamp && (
+                <div className="p-2.5 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-[11px]">
+                  Note: Some stock was already dispensed after approval. Inventory will be clamped to 0.
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                  Reversal Reason <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={reversalReason}
+                  onChange={(e) => setReversalReason(e.target.value)}
+                  placeholder="Why is this approved stock adjustment being reversed?"
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+                <button type="button" onClick={() => setReversingReq(null)} className="px-4 py-2 border border-zinc-300 dark:border-zinc-700 rounded-md">
+                  Cancel
+                </button>
+                <button type="submit" className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-md inline-flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Confirm Reversal
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
     </div>
   );

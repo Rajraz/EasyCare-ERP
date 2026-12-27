@@ -12,6 +12,12 @@ import {
   Pill,
   ArrowRight,
   Clock,
+  ShieldCheck,
+  ClipboardList,
+  PackageCheck,
+  ArrowLeftRight,
+  CalendarDays,
+  CheckCircle2,
 } from 'lucide-react';
 import { useHospital } from '../../context/HospitalContext';
 import { useAuth } from '../../context/AuthContext';
@@ -39,7 +45,8 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewPatientInward }) => {
-  const { currentUser } = useAuth();
+  const { currentUser, currentRole } = useAuth();
+  const isAdmin = currentRole === 'super_admin';
   const {
     patients,
     beds,
@@ -50,7 +57,117 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
     invoices,
     ambulances,
     otSchedules,
+    purchaseOrders,
+    purchaseBills,
+    leaves,
+    permissions,
   } = useHospital();
+  const [approvalFilter, setApprovalFilter] = React.useState<'all' | 'po' | 'clearance' | 'inventory' | 'leave' | 'permission'>('all');
+
+  // Pending Inventory Update Requests (persisted by PharmacyView)
+  const pendingInventoryRequests = React.useMemo(() => {
+    try {
+      const raw = localStorage.getItem('hosperp_inventory_update_requests_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as Array<{
+        id: string;
+        requestNumber: string;
+        medicineName: string;
+        requestedDelta: number;
+        quantity: number;
+        reason: string;
+        requestedBy: string;
+        requestedAt: string;
+        status: string;
+      }>;
+      return Array.isArray(parsed) ? parsed.filter((r) => r.status === 'pending') : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const pendingPoList = purchaseOrders.filter((po) => po.status === 'pending_approval');
+  const pendingClearanceList = purchaseBills.filter((bill) => bill.clearanceStatus === 'pending_clearance');
+  const pendingLeaveList = leaves.filter((l) => l.status === 'pending');
+  const pendingPermList = permissions.filter((p) => p.status === 'pending');
+
+  const openStockRequestsTab = () => {
+    try {
+      sessionStorage.setItem('hosperp_pharmacy_initial_tab', 'stock_requests');
+    } catch {
+      // ignore storage errors
+    }
+    onNavigate('pharmacy');
+  };
+
+  type ApprovalItem = {
+    id: string;
+    category: 'po' | 'clearance' | 'inventory' | 'leave' | 'permission';
+    categoryLabel: string;
+    ref: string;
+    title: string;
+    subtitle: string;
+    meta: string;
+    onOpen: () => void;
+  };
+
+  const allPendingApprovals: ApprovalItem[] = [
+    ...pendingPoList.map((po) => ({
+      id: `po-${po.id}`,
+      category: 'po' as const,
+      categoryLabel: 'Purchase Order',
+      ref: po.poNumber,
+      title: po.vendorName,
+      subtitle: `${po.items.length} item${po.items.length === 1 ? '' : 's'} · ${po.department || 'Pharmacy'}`,
+      meta: formatCurrency(po.grandTotal),
+      onOpen: () => onNavigate('pharmacy_po'),
+    })),
+    ...pendingClearanceList.map((bill) => ({
+      id: `clr-${bill.id}`,
+      category: 'clearance' as const,
+      categoryLabel: 'Purchase Clearance',
+      ref: bill.billNumber,
+      title: bill.vendorName,
+      subtitle: `Invoice: ${bill.vendorInvoiceNo || '—'} · ${bill.department || 'Pharmacy'}`,
+      meta: formatCurrency(bill.netPayable),
+      onOpen: () => onNavigate('pharmacy_clearance'),
+    })),
+    ...pendingInventoryRequests.map((req) => ({
+      id: `inv-${req.id}`,
+      category: 'inventory' as const,
+      categoryLabel: 'Inventory Update',
+      ref: req.requestNumber,
+      title: `${req.medicineName} (${req.requestedDelta > 0 ? `+${req.quantity}` : `-${req.quantity}`})`,
+      subtitle: `${req.reason} · By ${req.requestedBy}`,
+      meta: req.requestedAt,
+      onOpen: openStockRequestsTab,
+    })),
+    ...pendingLeaveList.map((lv) => ({
+      id: `lv-${lv.id}`,
+      category: 'leave' as const,
+      categoryLabel: 'Leave Request',
+      ref: `${lv.leaveType} Leave`,
+      title: lv.staffName,
+      subtitle: `${lv.startDate} to ${lv.endDate} · ${lv.reason || 'No remark'}`,
+      meta: `${lv.totalDays} day${lv.totalDays === 1 ? '' : 's'}`,
+      onOpen: () => onNavigate('hrm_leave_permission'),
+    })),
+    ...pendingPermList.map((pm) => ({
+      id: `pm-${pm.id}`,
+      category: 'permission' as const,
+      categoryLabel: 'Permission Request',
+      ref: pm.permissionType,
+      title: pm.staffName,
+      subtitle: `${pm.date} · ${pm.fromTime} – ${pm.toTime}`,
+      meta: `${pm.durationHours} hr${pm.durationHours === 1 ? '' : 's'}`,
+      onOpen: () => onNavigate('hrm_leave_permission'),
+    })),
+  ];
+
+  const filteredApprovals =
+    approvalFilter === 'all'
+      ? allPendingApprovals
+      : allPendingApprovals.filter((a) => a.category === approvalFilter);
 
   // Calculated Metrics
   const totalBeds = beds.length;
@@ -274,6 +391,181 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onNewP
           onClick={() => onNavigate('billing')}
         />
       </div>
+
+      {/* Admin-Only: Unified Approval Requests Center */}
+      {isAdmin && (
+        <div className="bg-white dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+          <div className="px-5 py-4 bg-zinc-50/70 dark:bg-zinc-900/60 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-semibold text-zinc-900 dark:text-white flex items-center gap-2">
+                  All Pending Approval Requests
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded tabular-nums ${
+                      allPendingApprovals.length > 0
+                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
+                        : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                    }`}
+                  >
+                    {allPendingApprovals.length > 0
+                      ? `${allPendingApprovals.length} Pending`
+                      : 'All Clear'}
+                  </span>
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Admin console aggregating Purchase Orders, Clearance Bills, Inventory Adjustments, Leaves &amp; Permissions.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Summary Category Cards */}
+          <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 border-b border-zinc-200 dark:border-zinc-800">
+            {([
+              { id: 'po' as const, label: 'Purchase Orders', count: pendingPoList.length, Icon: ClipboardList, tone: 'blue' },
+              { id: 'clearance' as const, label: 'Purchase Clearance', count: pendingClearanceList.length, Icon: PackageCheck, tone: 'indigo' },
+              { id: 'inventory' as const, label: 'Inventory Updates', count: pendingInventoryRequests.length, Icon: ArrowLeftRight, tone: 'purple' },
+              { id: 'leave' as const, label: 'Leave Requests', count: pendingLeaveList.length, Icon: CalendarDays, tone: 'amber' },
+              { id: 'permission' as const, label: 'Permissions', count: pendingPermList.length, Icon: Clock, tone: 'emerald' },
+            ]).map(({ id, label, count, Icon }) => {
+              const selected = approvalFilter === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setApprovalFilter((prev) => (prev === id ? 'all' : id))}
+                  className={`p-3 rounded-lg border text-left transition-colors ${
+                    selected
+                      ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 hover:bg-zinc-50 dark:hover:bg-zinc-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Icon className={`w-4 h-4 ${count > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-400'}`} />
+                    <span
+                      className={`text-lg font-bold tabular-nums leading-none ${
+                        count > 0 ? 'text-zinc-900 dark:text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mt-1.5 truncate">
+                    {label}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filter Pills */}
+          {allPendingApprovals.length > 0 && (
+            <div className="px-4 py-2.5 bg-zinc-50/50 dark:bg-zinc-900/40 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 text-[11px]">
+                {([
+                  { id: 'all' as const, label: `All (${allPendingApprovals.length})` },
+                  { id: 'po' as const, label: `PO (${pendingPoList.length})` },
+                  { id: 'clearance' as const, label: `Clearance (${pendingClearanceList.length})` },
+                  { id: 'inventory' as const, label: `Inventory (${pendingInventoryRequests.length})` },
+                  { id: 'leave' as const, label: `Leave (${pendingLeaveList.length})` },
+                  { id: 'permission' as const, label: `Permission (${pendingPermList.length})` },
+                ]).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setApprovalFilter(pill.id)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                      approvalFilter === pill.id
+                        ? 'bg-blue-600 text-white'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+              {approvalFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setApprovalFilter('all')}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 font-medium hover:underline"
+                >
+                  Show All
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Unified Queue List */}
+          {filteredApprovals.length === 0 ? (
+            <div className="py-10 px-4 text-center">
+              <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+              <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                {allPendingApprovals.length === 0
+                  ? 'No pending approval requests right now'
+                  : 'No pending requests in this category'}
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                All submitted POs, clearance bills, stock updates, leaves, and permissions will appear here for Admin action.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-200 dark:divide-zinc-800 max-h-[340px] overflow-y-auto">
+              {filteredApprovals.map((item) => {
+                const badgeVariant =
+                  item.category === 'po'
+                    ? 'info'
+                    : item.category === 'clearance'
+                    ? 'purple'
+                    : item.category === 'inventory'
+                    ? 'warning'
+                    : item.category === 'leave'
+                    ? 'danger'
+                    : 'success';
+                return (
+                  <div
+                    key={item.id}
+                    className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={badgeVariant} size="sm">
+                          {item.categoryLabel}
+                        </Badge>
+                        <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                          {item.ref}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums whitespace-nowrap">
+                        {item.meta}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={item.onOpen}
+                        className="px-3 py-1.5 rounded-md bg-gradient-to-br from-blue-500 to-blue-600 hover:opacity-90 text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        Review
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Compact Inline Alerts (Only shown when active) */}
       {(abnormalLabOrders.length > 0 || lowStockDrugs.length > 0) && (
